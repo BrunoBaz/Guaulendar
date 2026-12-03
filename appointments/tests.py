@@ -18,9 +18,16 @@ from .models import Appointment, AppointmentAuditEvent
 class AppointmentServiceHistoryTests(TestCase):
 	def setUp(self):
 		self.emisor = Emisor.objects.create(name="Peluquería Guau", nif="B12345678")
-		user = get_user_model().objects.create_user(username="tester", password="clave")
-		EmisorMember.objects.create(emisor=self.emisor, user=user)
-		self.client.force_login(user)
+		self.user = get_user_model().objects.create_user(
+			username="tester",
+			email="owner@example.com",
+			password="clave",
+		)
+		self.owner_membership = EmisorMember.objects.create(
+			emisor=self.emisor,
+			user=self.user,
+		)
+		self.client.force_login(self.user)
 
 	def test_create_appointment_post_saves_fields_and_redirects(self):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
@@ -47,9 +54,106 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertEqual(appointment.price, Decimal("45.50"))
 		self.assertEqual(appointment.notes, "Corte y baño")
 		self.assertEqual(appointment.status, "PENDING")
+		self.assertEqual(appointment.performed_by, self.owner_membership)
 		event = AppointmentAuditEvent.objects.get(appointment_id=appointment.pk)
 		self.assertEqual(event.action, "CREATED")
 		self.assertEqual(event.changes["snapshot"]["status"], "PENDING")
+		self.assertEqual(
+			event.changes["snapshot"]["performed_by"]["name"],
+			"owner@example.com",
+		)
+
+	def test_owner_sees_employees_navigation_link(self):
+		response = self.client.get(reverse("appointments"))
+
+		self.assertContains(response, 'aria-label="Configuración de la cuenta"')
+		self.assertContains(
+			response,
+			f'href="{reverse("employees")}"',
+		)
+		self.assertContains(
+			response,
+			f'href="{reverse("password_change")}"',
+		)
+		self.assertNotContains(response, "owner@example.com")
+
+	def test_employee_does_not_see_employees_navigation_link(self):
+		employee = get_user_model().objects.create_user(
+			username="empleado",
+			password="clave",
+		)
+		EmisorMember.objects.create(
+			emisor=self.emisor,
+			user=employee,
+			role="STAFF",
+		)
+		self.client.force_login(employee)
+
+		response = self.client.get(reverse("appointments"))
+
+		self.assertEqual(response.status_code, 200)
+		self.assertNotContains(
+			response,
+			f'href="{reverse("employees")}"',
+		)
+
+	def test_appointment_can_be_assigned_to_an_employee(self):
+		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		employee = get_user_model().objects.create_user(
+			username="empleado",
+			email="empleado@example.com",
+			password="clave",
+		)
+		employee_membership = EmisorMember.objects.create(
+			emisor=self.emisor,
+			user=employee,
+			role="STAFF",
+		)
+		start = timezone.localtime(timezone.now() + timedelta(days=1)).replace(
+			second=0,
+			microsecond=0,
+		)
+
+		response = self.client.post(
+			reverse("appointments"),
+			{
+				"dog": dog.pk,
+				"service_type": "BAÑO",
+				"date": start.strftime("%Y-%m-%dT%H:%M"),
+				"price": "45.50",
+				"performed_by": employee_membership.pk,
+			},
+		)
+
+		self.assertRedirects(response, reverse("appointments"))
+		self.assertEqual(
+			Appointment.objects.get(dog=dog).performed_by,
+			employee_membership,
+		)
+
+	def test_appointment_rejects_a_performer_from_another_business(self):
+		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		other_emisor = Emisor.objects.create(
+			name="Otra peluquería",
+			nif="B87654321",
+		)
+		other_user = get_user_model().objects.create_user(
+			username="otra-persona",
+			email="otra@example.com",
+			password="clave",
+		)
+		other_membership = EmisorMember.objects.create(
+			emisor=other_emisor,
+			user=other_user,
+		)
+		appointment = Appointment(
+			dog=dog,
+			date=timezone.now(),
+			performed_by=other_membership,
+		)
+
+		with self.assertRaises(ValidationError):
+			appointment.save()
 
 	def test_invalid_appointment_post_reopens_form_with_errors(self):
 		response = self.client.post(
@@ -67,6 +171,51 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertTrue(response.context["appointment_form"].errors)
 		self.assertContains(response, 'data-open-on-load="true"')
 		self.assertEqual(Appointment.objects.count(), 0)
+
+	def test_dog_can_be_registered_from_appointments_and_selected_for_a_new_appointment(self):
+		owner = Contacts.objects.create(
+			name="Ana Ruiz",
+			phone="555-0101",
+			emisor=self.emisor,
+		)
+
+		response = self.client.post(
+			reverse("appointments"),
+			{
+				"dog_registration": "1",
+				"name": "Luna",
+				"breed": "Caniche",
+				"color": "Blanco",
+				"sex": "F",
+				"coat_type": "Corto",
+				"dog_notes": "",
+				"dog_issues": "",
+				"owners": [str(owner.pk)],
+			},
+		)
+
+		dog = Dog.objects.get(name="Luna", emisor=self.emisor)
+		self.assertTrue(dog.is_active)
+		self.assertRedirects(
+			response,
+			f"{reverse('appointments')}?dog_id={dog.pk}",
+		)
+		response = self.client.get(response.url)
+		self.assertEqual(response.context["appointment_form"]["dog"].value(), dog.pk)
+		self.assertContains(response, 'id="appointment-create-dialog"')
+		self.assertContains(response, 'id="dog-dialog"')
+
+	def test_invalid_dog_registration_reopens_dog_dialog_with_errors(self):
+		response = self.client.post(
+			reverse("appointments"),
+			{"dog_registration": "1", "name": ""},
+		)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertTrue(response.context["dog_form"].errors)
+		self.assertContains(response, 'id="dog-dialog"')
+		self.assertContains(response, 'data-open-on-load="true"')
+		self.assertEqual(Dog.objects.count(), 0)
 
 	def test_update_appointment_post_saves_editable_fields(self):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
@@ -113,6 +262,16 @@ class AppointmentServiceHistoryTests(TestCase):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
 		owner = Contacts.objects.create(name="Ana Ruiz", phone="555-0101", emisor=self.emisor)
 		owner.dogs.add(dog)
+		employee = get_user_model().objects.create_user(
+			username="empleado",
+			email="empleado@example.com",
+			password="clave",
+		)
+		employee_membership = EmisorMember.objects.create(
+			emisor=self.emisor,
+			user=employee,
+			role="STAFF",
+		)
 		appointment = Appointment.objects.create(
 			dog=dog,
 			date=timezone.now(),
@@ -131,6 +290,7 @@ class AppointmentServiceHistoryTests(TestCase):
 				"notes": "",
 				"status": "COMPLETED",
 				"payment_method": "CARD",
+				"performed_by": employee_membership.pk,
 				"discounts_json": json.dumps([
 					{"type": "PERCENTAGE", "value": "10", "description": "Descuento de fidelidad"},
 					{"type": "FIXED", "value": "5", "description": "Promoción de temporada"},
@@ -142,6 +302,8 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertFalse(Appointment.objects.filter(pk=appointment.pk).exists())
 		history = ServiceHistory.objects.get(dog=dog)
 		self.assertEqual(history.dog_snapshot["name"], "Luna")
+		self.assertEqual(history.performed_by, employee_membership)
+		self.assertEqual(history.performed_by_name, "empleado@example.com")
 		self.assertEqual(history.dog_snapshot["owners"], [
 			{"pk": owner.pk, "name": "Ana Ruiz", "phone": "555-0101"},
 		])
@@ -172,6 +334,10 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertEqual(history.tax_amount, Decimal("18.03"))
 		self.assertEqual(history.total_price, Decimal("103.90"))
 		self.assertEqual(history.payment_method, "CARD")
+		employee_membership.delete()
+		history.refresh_from_db()
+		self.assertIsNone(history.performed_by)
+		self.assertEqual(history.performer_display_name, "empleado@example.com")
 		history_response = self.client.get(reverse("service_history"))
 		self.assertContains(history_response, "Descuento 10,00%")
 		self.assertContains(history_response, "Descuento de fidelidad")
@@ -282,6 +448,10 @@ class AppointmentServiceHistoryTests(TestCase):
 		response = self.client.get(reverse("appointments"))
 
 		self.assertContains(response, 'id="appointment-create-dialog"')
+		self.assertContains(response, 'id="dog-dialog"')
+		self.assertContains(response, 'id="open-dog-dialog"')
+		self.assertContains(response, 'id="previous-appointment"')
+		self.assertContains(response, 'id="next-appointment"')
 		self.assertContains(response, 'data-timezone=')
 		self.assertContains(response, 'type="datetime-local"')
 		self.assertContains(response, "appointment-dog-select")

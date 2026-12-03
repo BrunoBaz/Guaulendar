@@ -129,6 +129,7 @@ def dog_detail(request, public_id):
         request.POST if request.method == "POST" and not is_editing_dog else None,
         initial={"dog": dog.pk},
         emisor=emisor,
+        user=request.user,
     )
     appointment_form.fields["dog"].queryset = Dog.objects.filter(
         pk=dog.pk,

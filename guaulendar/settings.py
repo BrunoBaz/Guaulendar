@@ -123,6 +123,7 @@ TEMPLATES = [
                 'django.template.context_processors.request',
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
+                'invoicing.context_processors.employee_navigation',
             ],
         },
     },
@@ -226,6 +227,18 @@ ASSET_VERSION = (
     or os.environ.get("VERCEL_GIT_COMMIT_SHA")
     or "dev"
 )[:12]
+
+# Web Push notifications use VAPID keys generated for this application.
+WEB_PUSH_VAPID_PUBLIC_KEY = os.environ.get("WEB_PUSH_VAPID_PUBLIC_KEY", "")
+WEB_PUSH_VAPID_PRIVATE_KEY = os.environ.get("WEB_PUSH_VAPID_PRIVATE_KEY", "")
+WEB_PUSH_VAPID_SUBJECT = os.environ.get(
+    "WEB_PUSH_VAPID_SUBJECT",
+    "mailto:no-reply@guaulendar.com",
+)
+APPOINTMENT_REMINDER_CRON_SECRET = os.environ.get(
+    "APPOINTMENT_REMINDER_CRON_SECRET",
+    "",
+)
 
 
 # VeriFactu: API REST gratuita de Irene Solutions (https://facturae.irenesolutions.com/verifactu/go)

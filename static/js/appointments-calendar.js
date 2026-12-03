@@ -8,6 +8,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const quickStatusForm = document.getElementById("appointment-quick-status-form");
     const quickStatusAppointmentId = document.getElementById("quick-status-appointment-id");
     const quickStatusInput = document.getElementById("quick-status-value");
+    const previousAppointmentButton = document.getElementById("previous-appointment");
+    const nextAppointmentButton = document.getElementById("next-appointment");
 
     if (!calendarElement || !eventsElement || !window.FullCalendar) {
         return;
@@ -33,6 +35,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const dateInput = createDialog?.querySelector('input[name="date"]');
     const dogSelect = createDialog?.querySelector('select[name="dog"]');
     const statusInput = createDialog?.querySelector('select[name="status"]');
+    const performerInput = createDialog?.querySelector('[name="performed_by"]');
     const paymentMethodInput = createDialog?.querySelector('input[name="payment_method"]');
     const paymentMethodChoice = document.getElementById("appointment-payment-method-choice");
     const priceInput = createDialog?.querySelector('input[name="price"]');
@@ -347,6 +350,9 @@ document.addEventListener("DOMContentLoaded", () => {
         dateInput.value = props.dateInput;
         priceInput.value = props.priceValue;
         appointmentForm.elements.namedItem("notes").value = props.notes;
+        if (performerInput) {
+            performerInput.value = props.performedById || "";
+        }
         statusInput.value = props.status;
         paymentMethodInput.value = props.paymentMethod || "";
         paymentMethodChoice.value = props.paymentMethod || "";
@@ -526,6 +532,17 @@ document.addEventListener("DOMContentLoaded", () => {
         document.querySelector(selector).textContent = value;
     }
 
+    function getAdjacentAppointment(event, direction) {
+        const sameDayEvents = calendar.getEvents()
+            .filter((candidate) =>
+                candidate.start
+                && candidate.startStr.slice(0, 10) === event.startStr.slice(0, 10),
+            )
+            .sort((left, right) => left.start - right.start || left.id.localeCompare(right.id));
+        const selectedIndex = sameDayEvents.findIndex((candidate) => candidate.id === event.id);
+        return sameDayEvents[selectedIndex + direction] || null;
+    }
+
     function showAppointment(event) {
         selectedEvent = event;
         const details = event.extendedProps;
@@ -542,6 +559,7 @@ document.addEventListener("DOMContentLoaded", () => {
         setText("#appointment-detail-datetime", `${dateFormatter.format(start)} · ${timeText}`);
         setText("#appointment-detail-service", details.service);
         setText("#appointment-detail-dog", details.dogLabel);
+        setText("#appointment-detail-performer", details.performedBy || "Sin asignar");
         setText("#appointment-detail-price", details.price);
         setText("#appointment-detail-notes", details.notes || "Sin notas");
         ownersList.replaceChildren();
@@ -572,6 +590,8 @@ document.addEventListener("DOMContentLoaded", () => {
         quickStatusForm.querySelectorAll("[data-quick-status]").forEach((button) => {
             button.hidden = button.dataset.quickStatus === details.status;
         });
+        previousAppointmentButton.hidden = !getAdjacentAppointment(event, -1);
+        nextAppointmentButton.hidden = !getAdjacentAppointment(event, 1);
         dialog.showModal();
     }
 
@@ -682,6 +702,18 @@ document.addEventListener("DOMContentLoaded", () => {
     selectedAppointmentButton?.addEventListener("click", () => {
         if (selectedEvent) {
             showEditAppointment(selectedEvent);
+        }
+    });
+    previousAppointmentButton?.addEventListener("click", () => {
+        const previousEvent = selectedEvent && getAdjacentAppointment(selectedEvent, -1);
+        if (previousEvent) {
+            showAppointment(previousEvent);
+        }
+    });
+    nextAppointmentButton?.addEventListener("click", () => {
+        const nextEvent = selectedEvent && getAdjacentAppointment(selectedEvent, 1);
+        if (nextEvent) {
+            showAppointment(nextEvent);
         }
     });
 

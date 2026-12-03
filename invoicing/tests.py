@@ -1,10 +1,14 @@
 import base64
 import json
+import re
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import httpx
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -16,6 +20,7 @@ from historial.models import ServiceHistory
 
 from .admin import VerifactuConfigForm
 from .models import (
+    EmployeeInvitation,
     Emisor,
     EmisorMember,
     Invoice,
@@ -24,6 +29,11 @@ from .models import (
     emisor_for_user,
 )
 from .services import invoices as invoice_services
+from .services.employee_invitations import (
+    INVITATION_LIFETIME,
+    hash_invitation_token,
+    issue_employee_invitation,
+)
 from .services.verifactu import VerifactuClient
 
 PASSWORD = "secreto-de-pruebas"
@@ -409,3 +419,238 @@ class VerifactuConfigTests(TestCase):
         emisor.verifactu.refresh_from_db()
         self.assertEqual(emisor.verifactu.email, "nuevo@example.test")
         self.assertEqual(emisor.verifactu.password, PASSWORD)
+
+
+class EmployeeInvitationTests(TestCase):
+    EMAIL = "empleado@example.test"
+
+    def setUp(self):
+        self.emisor = create_emisor()
+        self.owner = create_member(self.emisor, username="propietario")
+        self.invitation_url = reverse("employees")
+        self.client.force_login(self.owner)
+
+    @override_settings(
+        MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
+    )
+    def test_owner_sends_a_seven_day_invitation_through_the_configured_mailer(self):
+        started_at = timezone.now()
+        response = self.client.post(
+            self.invitation_url,
+            {"email": "Empleado@Example.Test"},
+        )
+
+        self.assertRedirects(response, self.invitation_url)
+        invitation = EmployeeInvitation.objects.get(emisor=self.emisor)
+        self.assertEqual(invitation.email, self.EMAIL)
+        self.assertGreater(invitation.expires_at, started_at + INVITATION_LIFETIME - timedelta(seconds=2))
+        self.assertLessEqual(invitation.expires_at, started_at + INVITATION_LIFETIME + timedelta(seconds=2))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [self.EMAIL])
+        self.assertIn(self.emisor.name, mail.outbox[0].subject)
+        match = re.search(
+            r"/accounts/invitations/([^/\s]+)/",
+            mail.outbox[0].body,
+        )
+        self.assertIsNotNone(match)
+        token = match.group(1)
+        self.assertEqual(invitation.token_hash, hash_invitation_token(token))
+        self.assertNotEqual(invitation.token_hash, token)
+
+    @override_settings(
+        MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
+    )
+    def test_sending_the_same_email_again_rotates_the_invitation_token(self):
+        self.client.post(self.invitation_url, {"email": self.EMAIL})
+        invitation = EmployeeInvitation.objects.get(emisor=self.emisor)
+        first_token = re.search(
+            r"/accounts/invitations/([^/\s]+)/",
+            mail.outbox[0].body,
+        ).group(1)
+
+        self.client.post(self.invitation_url, {"email": self.EMAIL})
+
+        invitation.refresh_from_db()
+        second_token = re.search(
+            r"/accounts/invitations/([^/\s]+)/",
+            mail.outbox[1].body,
+        ).group(1)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertNotEqual(first_token, second_token)
+        self.assertEqual(invitation.token_hash, hash_invitation_token(second_token))
+
+    def test_new_employee_must_accept_before_account_is_created(self):
+        invitation, token = issue_employee_invitation(
+            self.emisor,
+            self.EMAIL,
+            self.owner,
+        )
+        url = reverse("accept_employee_invitation", kwargs={"token": token})
+        self.client.logout()
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.EMAIL)
+        self.assertFalse(get_user_model().objects.filter(username=self.EMAIL).exists())
+        response = self.client.post(
+            url,
+            {
+                "new_password1": "ClaveSegura-2026",
+                "new_password2": "ClaveSegura-2026",
+            },
+        )
+
+        self.assertRedirects(response, reverse("appointments"))
+        employee = get_user_model().objects.get(username=self.EMAIL)
+        self.assertTrue(employee.check_password("ClaveSegura-2026"))
+        self.assertTrue(
+            EmisorMember.objects.filter(
+                emisor=self.emisor,
+                user=employee,
+                role="STAFF",
+            ).exists()
+        )
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.accepted_at)
+        self.assertEqual(self.client.get(url).status_code, 410)
+
+    def test_existing_account_must_sign_in_and_can_join_another_business(self):
+        other_emisor = create_emisor(name="Otra peluquería", nif="B22222222")
+        employee = get_user_model().objects.create_user(
+            username=self.EMAIL,
+            email=self.EMAIL,
+            password="ClaveSegura-2026",
+        )
+        EmisorMember.objects.create(
+            emisor=other_emisor,
+            user=employee,
+            role="STAFF",
+        )
+        invitation, token = issue_employee_invitation(
+            self.emisor,
+            self.EMAIL,
+            self.owner,
+        )
+        url = reverse("accept_employee_invitation", kwargs={"token": token})
+        self.client.logout()
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response["Location"])
+        self.client.force_login(employee)
+        response = self.client.get(url)
+        self.assertContains(response, "Aceptar invitación")
+        response = self.client.post(url)
+
+        self.assertRedirects(response, reverse("appointments"))
+        self.assertEqual(get_user_model().objects.filter(username=self.EMAIL).count(), 1)
+        self.assertEqual(
+            EmisorMember.objects.filter(user=employee).count(),
+            2,
+        )
+        self.assertTrue(
+            EmisorMember.objects.filter(
+                emisor=self.emisor,
+                user=employee,
+                role="STAFF",
+            ).exists()
+        )
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.accepted_at)
+
+    def test_employee_cannot_open_the_owner_only_management_section(self):
+        employee = create_member(self.emisor, username="empleado")
+        EmisorMember.objects.filter(emisor=self.emisor, user=employee).update(role="STAFF")
+        self.client.force_login(employee)
+
+        response = self.client.get(self.invitation_url)
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_owner_cannot_invite_a_person_who_is_already_a_member(self):
+        employee = get_user_model().objects.create_user(
+            username=self.EMAIL,
+            email=self.EMAIL,
+            password="ClaveSegura-2026",
+        )
+        EmisorMember.objects.create(
+            emisor=self.emisor,
+            user=employee,
+            role="STAFF",
+        )
+
+        response = self.client.post(
+            self.invitation_url,
+            {"email": self.EMAIL},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["form"].has_error("email"))
+        self.assertFalse(EmployeeInvitation.objects.filter(emisor=self.emisor).exists())
+
+    def test_a_different_logged_in_account_cannot_accept_the_invitation(self):
+        invited_user = get_user_model().objects.create_user(
+            username=self.EMAIL,
+            email=self.EMAIL,
+            password="ClaveSegura-2026",
+        )
+        other_user = create_member(self.emisor, username="otra-cuenta")
+        invitation, token = issue_employee_invitation(
+            self.emisor,
+            self.EMAIL,
+            self.owner,
+        )
+        self.client.force_login(other_user)
+        url = reverse("accept_employee_invitation", kwargs={"token": token})
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(
+            EmisorMember.objects.filter(
+                emisor=self.emisor,
+                user=invited_user,
+            ).exists()
+        )
+        invitation.refresh_from_db()
+        self.assertIsNone(invitation.accepted_at)
+
+    def test_invitation_link_is_rejected_after_expiry(self):
+        invitation, token = issue_employee_invitation(
+            self.emisor,
+            self.EMAIL,
+            self.owner,
+        )
+        invitation.expires_at = timezone.now() - timedelta(seconds=1)
+        invitation.save(update_fields=("expires_at",))
+
+        response = self.client.get(
+            reverse("accept_employee_invitation", kwargs={"token": token})
+        )
+
+        self.assertEqual(response.status_code, 410)
+        self.assertFalse(get_user_model().objects.filter(username=self.EMAIL).exists())
+
+    def test_failed_email_delivery_does_not_replace_a_previous_invitation_link(self):
+        previous, previous_token = issue_employee_invitation(
+            self.emisor,
+            self.EMAIL,
+            self.owner,
+        )
+        previous_hash = previous.token_hash
+        with patch(
+            "invoicing.views.send_employee_invitation_email",
+            side_effect=httpx.ConnectError("Brevo no disponible"),
+        ):
+            response = self.client.post(
+                self.invitation_url,
+                {"email": self.EMAIL},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "No se pudo enviar el correo")
+        previous.refresh_from_db()
+        self.assertEqual(previous.token_hash, previous_hash)
+        self.assertEqual(previous.token_hash, hash_invitation_token(previous_token))

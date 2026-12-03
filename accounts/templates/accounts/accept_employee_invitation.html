@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="auth-page" aria-labelledby="employee-invitation-title">
+    <header class="auth-heading">
+        <p class="auth-eyebrow">GUAULENDAR / INVITACIÓN</p>
+        <h1 id="employee-invitation-title">Invitación <span>de empresa</span></h1>
+    </header>
+
+    {% if invitation_invalid %}
+        <p class="auth-intro">
+            Este enlace de invitación ya no es válido. Pide al dueño de la empresa que envíe una invitación nueva.
+        </p>
+    {% elif account_mismatch %}
+        <p class="auth-intro">
+            Esta invitación es para {{ invitation.email }}, pero has iniciado sesión como {{ account_email }}.
+            Cierra esa sesión y vuelve a abrir el enlace con la cuenta correcta.
+        </p>
+        <p class="auth-alt"><a href="{% url 'appointments' %}">Volver a Guaulendar</a></p>
+    {% else %}
+        <p class="auth-intro">
+            {% if invitation.emisor.trade_name %}
+                {{ invitation.emisor.trade_name }}
+            {% else %}
+                {{ invitation.emisor.name }}
+            {% endif %}
+            te invita a colaborar en Guaulendar.
+        </p>
+
+        {% if existing_account %}
+            <p class="auth-intro">Aceptarás la invitación con la cuenta {{ account_email }}.</p>
+            <form method="post" class="auth-form">
+                {% csrf_token %}
+                <button class="auth-form__submit" type="submit">Aceptar invitación</button>
+            </form>
+        {% else %}
+            <p class="auth-intro">Crea una contraseña para tu cuenta {{ invitation.email }}.</p>
+            <form method="post" class="auth-form" novalidate>
+                {% csrf_token %}
+                {% if form.non_field_errors %}
+                    <ul class="auth-form__errors">
+                        {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+                    </ul>
+                {% endif %}
+                {% for field in form %}
+                    <div class="auth-form__field">
+                        <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                        {{ field }}
+                        {% if field.help_text %}<div class="auth-form__help">{{ field.help_text|safe }}</div>{% endif %}
+                        {% if field.errors %}<p class="auth-form__error">{{ field.errors.0 }}</p>{% endif %}
+                    </div>
+                {% endfor %}
+                <button class="auth-form__submit" type="submit">Crear contraseña y aceptar</button>
+            </form>
+        {% endif %}
+    {% endif %}
+</section>
+{% endblock %}

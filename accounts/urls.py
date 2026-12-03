@@ -60,6 +60,11 @@ urlpatterns = [
         name="password_reset_complete",
     ),
     path(
+        "accounts/invitations/<str:token>/",
+        views.accept_employee_invitation,
+        name="accept_employee_invitation",
+    ),
+    path(
         "offline/",
         views.offline,
         name="offline",

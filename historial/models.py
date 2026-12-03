@@ -25,6 +25,20 @@ class ServiceHistory(models.Model):
 		on_delete=models.PROTECT,
 		related_name="service_history",
 	)
+	performed_by = models.ForeignKey(
+		"invoicing.EmisorMember",
+		on_delete=models.SET_NULL,
+		null=True,
+		blank=True,
+		related_name="services_performed",
+		verbose_name="Realizado por",
+	)
+	performed_by_name = models.CharField(
+		max_length=150,
+		blank=True,
+		default="",
+		verbose_name="Nombre de quien realizó el servicio",
+	)
 	date = models.DateTimeField()
 	price = models.DecimalField(
 		max_digits=10,
@@ -92,3 +106,12 @@ class ServiceHistory(models.Model):
 
 	def __str__(self):
 		return f"{self.dog.name} - {self.date:%d/%m/%Y}"
+
+	@property
+	def performer_display_name(self):
+		if self.performed_by_name:
+			return self.performed_by_name
+		if self.performed_by_id:
+			user = self.performed_by.user
+			return user.get_full_name().strip() or user.email or user.get_username()
+		return ""

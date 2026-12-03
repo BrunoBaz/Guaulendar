@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="employees-page" aria-labelledby="employees-title">
+    <header class="contacts-heading">
+        <div>
+            <p class="contacts-eyebrow">GUAULENDAR / EQUIPO</p>
+            <h1 id="employees-title">Empleados <span>de {{ emisor.trade_name|default:emisor.name }}</span></h1>
+            <p class="contacts-intro">
+                Invita a tu equipo por correo. El enlace caduca en 7 días y cada persona usa una sola cuenta
+                para acceder a las empresas que la inviten.
+            </p>
+        </div>
+        <div class="contacts-total" aria-label="Empleados">
+            <strong>{{ employees|length }}</strong>
+            <span>empleados</span>
+        </div>
+    </header>
+
+    <form method="post" class="auth-form employee-invitation-form" novalidate>
+        {% csrf_token %}
+        {% if form.non_field_errors %}
+            <ul class="auth-form__errors">
+                {% for error in form.non_field_errors %}<li>{{ error }}</li>{% endfor %}
+            </ul>
+        {% endif %}
+        <div class="auth-form__field">
+            <label for="{{ form.email.id_for_label }}">{{ form.email.label }}</label>
+            {{ form.email }}
+            {% if form.email.errors %}<p class="auth-form__error">{{ form.email.errors.0 }}</p>{% endif %}
+        </div>
+        <button class="auth-form__submit" type="submit">Enviar invitación</button>
+        <p class="employee-invitation-form__hint">
+            Para volver a enviar una invitación pendiente o caducada, introduce de nuevo el mismo correo.
+        </p>
+    </form>
+
+    <section class="employee-section" aria-labelledby="employee-list-title">
+        <h2 id="employee-list-title">Equipo actual</h2>
+        <ul class="employee-list">
+            {% for membership in employees %}
+                <li class="employee-list__item">
+                    <div>
+                        <strong>{{ membership.user.get_full_name|default:membership.user.username }}</strong>
+                        <span>{{ membership.user.email|default:membership.user.username }}</span>
+                    </div>
+                    <span class="employee-list__badge">Empleado</span>
+                </li>
+            {% empty %}
+                <li class="employee-list__empty">Aún no hay empleados en esta empresa.</li>
+            {% endfor %}
+        </ul>
+    </section>
+
+    {% if invitations %}
+        <section class="employee-section" aria-labelledby="employee-invitations-title">
+            <h2 id="employee-invitations-title">Invitaciones sin aceptar</h2>
+            <ul class="employee-list">
+                {% for invitation in invitations %}
+                    <li class="employee-list__item">
+                        <div>
+                            <strong>{{ invitation.email }}</strong>
+                            <span>
+                                {% if invitation.is_expired %}
+                                    Caducada
+                                {% else %}
+                                    Caduca el {{ invitation.expires_at|date:"j F Y, H:i" }}
+                                {% endif %}
+                            </span>
+                        </div>
+                        <span class="employee-list__badge{% if invitation.is_expired %} employee-list__badge--expired{% endif %}">
+                            {% if invitation.is_expired %}Caducada{% else %}Pendiente{% endif %}
+                        </span>
+                    </li>
+                {% endfor %}
+            </ul>
+        </section>
+    {% endif %}
+</section>
+{% endblock %}

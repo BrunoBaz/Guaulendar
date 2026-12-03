@@ -49,6 +49,12 @@
                 <dt>Servicio</dt>
                 <dd>{{ service.get_service_type_display }}</dd>
             </div>
+            {% if service.performer_display_name %}
+                <div>
+                    <dt>Realizado por</dt>
+                    <dd>{{ service.performer_display_name }}</dd>
+                </div>
+            {% endif %}
             <div>
                 <dt>Precio con IVA</dt>
                 <dd>{{ service.price|floatformat:2 }} €</dd>

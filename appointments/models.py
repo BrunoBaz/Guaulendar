@@ -26,6 +26,14 @@ class Appointment(models.Model):
 		on_delete=models.CASCADE,
 		related_name="appointments",
 	)
+	performed_by = models.ForeignKey(
+		"invoicing.EmisorMember",
+		on_delete=models.SET_NULL,
+		null=True,
+		blank=True,
+		related_name="appointments_performed",
+		verbose_name="Realizado por",
+	)
 	service_type = models.CharField(max_length=50, choices=SERVICES_CHOICES, default="BAÑO")
 	price = models.DecimalField(
 		max_digits=10,
@@ -76,6 +84,12 @@ class Appointment(models.Model):
 		super().clean()
 		if self.dog_id and not self.dog.is_active:
 			raise ValidationError({"dog": "No se pueden asignar citas a un perro inactivo."})
+		if (
+			self.performed_by_id
+			and self.emisor_id
+			and self.performed_by.emisor_id != self.emisor_id
+		):
+			raise ValidationError({"performed_by": "La persona debe pertenecer a la empresa."})
 		if self.discount_type == "PERCENTAGE" and self.discount_value > Decimal("100.00"):
 			raise ValidationError({"discount_value": "El descuento porcentual no puede superar el 100 %."})
 		if self.discount_type == "FIXED" and self.discount_value > self.price:
@@ -100,9 +114,19 @@ class Appointment(models.Model):
 			),
 		}
 
+	def performer_display_name(self):
+		if not self.performed_by_id:
+			return ""
+		user = self.performed_by.user
+		return user.get_full_name().strip() or user.email or user.get_username()
+
 	def _audit_data(self):
 		return {
 			"dog": self._dog_snapshot(),
+			"performed_by": {
+				"id": self.performed_by_id,
+				"name": self.performer_display_name(),
+			},
 			"service_type": self.service_type,
 			"date": str(self.date),
 			"price": str(self.price),
@@ -121,6 +145,11 @@ class Appointment(models.Model):
 			raise ValidationError({"dog": "No se pueden asignar citas a un perro inactivo."})
 		if self.emisor_id is None:
 			self.emisor = self.dog.emisor
+		if (
+			self.performed_by_id
+			and self.performed_by.emisor_id != self.emisor_id
+		):
+			raise ValidationError({"performed_by": "La persona debe pertenecer a la empresa."})
 
 		before = type(self).objects.filter(pk=self.pk).first() if self.pk else None
 		before_data = before._audit_data() if before else None
@@ -170,6 +199,8 @@ class Appointment(models.Model):
 				tax_rate=self.tax_rate,
 				tax_amount=tax_amount,
 				total_price=total_price,
+				performed_by_id=self.performed_by_id,
+				performed_by_name=self.performer_display_name(),
 				notes=self.notes,
 				discounts=self.discounts,
 				payment_method=self.payment_method if self.status == "COMPLETED" else "",
@@ -240,3 +271,70 @@ class AppointmentAuditEvent(models.Model):
 
 	def __str__(self):
 		return f"Cita #{self.appointment_id} · {self.get_action_display()}"
+
+
+class PushSubscription(models.Model):
+	user = models.ForeignKey(
+		settings.AUTH_USER_MODEL,
+		on_delete=models.CASCADE,
+		related_name="appointment_push_subscriptions",
+	)
+	endpoint = models.CharField(max_length=2048, unique=True)
+	p256dh = models.CharField(max_length=200)
+	auth = models.CharField(max_length=100)
+	remind_day_before = models.BooleanField(default=True)
+	remind_half_hour = models.BooleanField(default=True)
+	created_at = models.DateTimeField(auto_now_add=True)
+	updated_at = models.DateTimeField(auto_now=True)
+
+	class Meta:
+		ordering = ("-updated_at", "-pk")
+
+	def __str__(self):
+		return f"Push subscription · usuario {self.user_id}"
+
+
+class AppointmentReminderDelivery(models.Model):
+	REMINDER_TYPES = [
+		("DAY_BEFORE", "Un día antes"),
+		("HALF_HOUR", "Media hora antes"),
+	]
+	STATUS_CHOICES = [
+		("PENDING", "Pendiente"),
+		("SENDING", "Enviando"),
+		("SENT", "Enviado"),
+		("FAILED", "Fallido"),
+	]
+
+	appointment = models.ForeignKey(
+		Appointment,
+		on_delete=models.CASCADE,
+		related_name="reminder_deliveries",
+	)
+	subscription = models.ForeignKey(
+		PushSubscription,
+		on_delete=models.CASCADE,
+		related_name="reminder_deliveries",
+	)
+	reminder_type = models.CharField(max_length=12, choices=REMINDER_TYPES)
+	appointment_date = models.DateTimeField()
+	status = models.CharField(
+		max_length=10,
+		choices=STATUS_CHOICES,
+		default="PENDING",
+	)
+	attempts = models.PositiveSmallIntegerField(default=0)
+	locked_until = models.DateTimeField(null=True, blank=True)
+	sent_at = models.DateTimeField(null=True, blank=True)
+	last_error = models.CharField(max_length=120, blank=True)
+
+	class Meta:
+		constraints = [
+			models.UniqueConstraint(
+				fields=("appointment", "subscription", "reminder_type", "appointment_date"),
+				name="appointments_unique_reminder_delivery",
+			),
+		]
+
+	def __str__(self):
+		return f"Cita #{self.appointment_id} · {self.get_reminder_type_display()}"

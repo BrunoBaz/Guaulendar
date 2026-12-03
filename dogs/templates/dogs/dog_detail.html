@@ -252,8 +252,8 @@
                     <div class="dog-form-errors" role="alert">{{ appointment_form.discounts_json.errors }}</div>
                 {% endif %}
                 {% for field in appointment_form %}
-                    {% if field.name == "service_type" or field.name == "date" or field.name == "price" or field.name == "notes" %}
-                        <div class="contact-dialog__field">
+                    {% if field.name == "service_type" or field.name == "date" or field.name == "price" or field.name == "notes" or field.name == "performed_by" %}
+                        <div class="contact-dialog__field" {% if field.name == "performed_by" and appointment_form.fields.performed_by.widget.is_hidden %}hidden{% endif %}>
                             {{ field.label_tag }}
                             {{ field }}
                             {{ field.errors }}
@@ -288,6 +288,9 @@
                         <span class="history-status {% if service.status == 'COMPLETED' %}history-status--completed{% else %}history-status--cancelled{% endif %}">
                             {{ service.get_status_display }}
                         </span>
+                        {% if service.performer_display_name %}
+                            <span>Realizado por: {{ service.performer_display_name }}</span>
+                        {% endif %}
                         <strong>{{ service.total_price|floatformat:2 }} €</strong>
                     </div>
                 </article>

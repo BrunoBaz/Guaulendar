@@ -7,6 +7,7 @@ from django.db.models import Prefetch
 
 from clients.models import Contacts
 from dogs.models import Dog
+from invoicing.models import EmisorMember
 from .models import Appointment
 from .pricing import calculate_pricing
 
@@ -22,6 +23,13 @@ class DogChoiceField(forms.ModelChoiceField):
         return f"{dog.name} · Sin responsable"
 
 
+class EmployeeChoiceField(forms.ModelChoiceField):
+    def label_from_instance(self, membership):
+        user = membership.user
+        name = user.get_full_name().strip() or user.email or user.get_username()
+        return f"{name} · {membership.get_role_display()}"
+
+
 class AppointmentForm(forms.ModelForm):
     discounts_json = forms.CharField(required=False, widget=forms.HiddenInput())
 
@@ -33,6 +41,7 @@ class AppointmentForm(forms.ModelForm):
             "date",
             "price",
             "notes",
+            "performed_by",
             "status",
             "payment_method",
         )
@@ -82,9 +91,51 @@ class AppointmentForm(forms.ModelForm):
             }
         ),
     )
+    performed_by = EmployeeChoiceField(
+        queryset=EmisorMember.objects.none(),
+        label="Realizado por",
+        required=False,
+        empty_label=None,
+        widget=forms.Select(
+            attrs={"class": "appointment-create-dialog__input"},
+        ),
+    )
 
-    def __init__(self, *args, emisor=None, **kwargs):
+    def __init__(self, *args, emisor=None, user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        members = EmisorMember.objects.none()
+        if emisor is not None:
+            members = EmisorMember.objects.filter(
+                emisor=emisor,
+            ).select_related("user")
+        self.fields["performed_by"].queryset = members.order_by(
+            "user__first_name",
+            "user__last_name",
+            "user__email",
+            "pk",
+        )
+        staff_members = members.filter(role="STAFF")
+        if staff_members.exists():
+            self.fields["performed_by"].required = True
+            default_performer = members.filter(user=user).first() if user else None
+            if default_performer is None:
+                default_performer = members.first()
+            if not self.instance.performed_by_id and default_performer:
+                self.initial["performed_by"] = default_performer.pk
+            self.default_performer = None
+        else:
+            self.fields["performed_by"].widget = forms.HiddenInput()
+            default_performer = (
+                self.instance.performed_by
+                if self.instance.performed_by_id
+                else members.filter(role="OWNER").order_by("pk").first()
+            )
+            if default_performer is None:
+                default_performer = members.order_by("pk").first()
+            if default_performer:
+                self.initial["performed_by"] = default_performer.pk
+            self.default_performer = default_performer
+
         dogs = Dog.objects.filter(is_active=True)
         if emisor is not None:
             dogs = dogs.filter(emisor=emisor)
@@ -148,6 +199,12 @@ class AppointmentForm(forms.ModelForm):
 
     def clean(self):
         cleaned_data = super().clean()
+        if (
+            self.default_performer
+            and "performed_by" not in self.errors
+            and not cleaned_data.get("performed_by")
+        ):
+            cleaned_data["performed_by"] = self.default_performer
         if cleaned_data.get("status") == "COMPLETED":
             if not cleaned_data.get("payment_method"):
                 self.add_error("payment_method", "Selecciona si el pago fue en efectivo o con tarjeta.")

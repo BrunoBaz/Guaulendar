@@ -47,6 +47,8 @@
 </section>
 
 <dialog class="appointment-dialog" id="appointment-dialog" aria-labelledby="appointment-dialog-title">
+    <button class="appointment-dialog__navigation appointment-dialog__navigation--previous"
+        id="previous-appointment" type="button" aria-label="Cita anterior" hidden>‹</button>
     <form method="dialog" class="appointment-dialog__close-form">
         <button class="appointment-dialog__close" aria-label="Cerrar detalle">Cerrar</button>
     </form>
@@ -56,6 +58,7 @@
     <dl class="appointment-detail-list">
         <div><dt>Servicio</dt><dd id="appointment-detail-service"></dd></div>
         <div><dt>Perro</dt><dd id="appointment-detail-dog"></dd></div>
+        <div><dt>Realizado por</dt><dd id="appointment-detail-performer"></dd></div>
         <div><dt>Precio aproximado</dt><dd id="appointment-detail-price"></dd></div>
         <div><dt>Responsables</dt><dd><ul id="appointment-detail-owners"></ul></dd></div>
         <div id="appointment-detail-notes-row"><dt>Notas</dt><dd id="appointment-detail-notes"></dd></div>
@@ -76,6 +79,8 @@
             <button type="button" data-quick-status="CANCELLED">Cancelar cita</button>
         </div>
     </form>
+    <button class="appointment-dialog__navigation appointment-dialog__navigation--next"
+        id="next-appointment" type="button" aria-label="Cita siguiente" hidden>›</button>
 </dialog>
 
 <dialog class="appointment-create-dialog" id="appointment-create-dialog"
@@ -108,7 +113,7 @@
         {% for field in appointment_form %}
             {% if field.name != "discounts_json" and field.name != "payment_method" %}
                 <div class="contact-dialog__field" data-appointment-field="{{ field.name }}"
-                    {% if field.name == "status" and not appointment_id %}hidden{% endif %}>
+                    {% if field.name == "status" and not appointment_id or field.name == "performed_by" and appointment_form.fields.performed_by.widget.is_hidden %}hidden{% endif %}>
                     {{ field.label_tag }}
                     {{ field }}
                     {{ field.errors }}
@@ -119,6 +124,9 @@
         {{ appointment_form.payment_method }}
         {{ appointment_form.payment_method.errors }}
         <footer class="contact-dialog__actions">
+            <button class="contact-dialog__button contact-dialog__button--secondary"
+                id="open-dog-dialog" type="button" aria-haspopup="dialog"
+                aria-controls="dog-dialog">Registrar perro</button>
             <button class="contact-dialog__button contact-dialog__button--secondary"
                 type="button" data-close-appointment-form>Cancelar</button>
             <button class="contact-dialog__button contact-dialog__button--primary" id="save-appointment"
@@ -170,8 +178,16 @@
     </footer>
 </dialog>
 
+{% include "dogs/dog_registration_dialog.html" with form=dog_form %}
+{% include "includes/contact_dialog.html" with contact_dialog_mode="dog" contact_form=contact_form %}
+{% include "includes/status_confirmation_dialog.html" %}
+
 {{ calendar_events|json_script:"appointment-calendar-data" }}
 <script src="https://cdn.jsdelivr.net/npm/fullcalendar@6.1.15/index.global.min.js" defer></script>
 <script src="https://cdn.jsdelivr.net/npm/@fullcalendar/core@6.1.15/locales-all.global.min.js" defer></script>
 <script src="{% static 'js/appointments-calendar.js' %}" defer></script>
+<script src="{% static 'js/breed-combobox.js' %}" defer></script>
+<script src="{% static 'js/dog-registration-dialog.js' %}" defer></script>
+<script src="{% static 'js/contacts-dialog.js' %}" defer></script>
+<script src="{% static 'js/status-confirmation-dialog.js' %}" defer></script>
 {% endblock %}

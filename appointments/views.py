@@ -1,16 +1,26 @@
+import json
+import secrets
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from django.contrib.auth.decorators import login_required
+from django.conf import settings
+from django.db import transaction
 from django.db.models import Prefetch
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
+from django.views.decorators.http import require_GET, require_POST
 
+from clients.forms import createNewContactForm
 from clients.models import Contacts
-from dogs.models import Dog
+from dogs.forms import createNewDogForm
+from dogs.models import Breed, Dog
 from invoicing.models import emisor_for_user
 from .forms import AppointmentForm
-from .models import Appointment
+from .models import Appointment, PushSubscription
+from .reminders import dispatch_due_appointment_reminders, push_is_configured
 
 CALENDAR_APPOINTMENT_DURATION = timedelta(minutes=90)
 SERVICE_CLASS_NAMES = {
@@ -38,6 +48,45 @@ def appointments(request):
 		)
 		return redirect("appointments")
 
+	dog_registration = (
+		request.method == "POST"
+		and request.POST.get("dog_registration") == "1"
+	)
+	dog_form = createNewDogForm(
+		request.POST if dog_registration else None,
+		emisor=emisor,
+	)
+	contact_form = createNewContactForm()
+	if dog_registration and dog_form.is_valid():
+		with transaction.atomic():
+			dog = Dog(emisor=emisor)
+			dog.name = dog_form.cleaned_data["name"]
+			dog.breed = Breed.get_or_create_by_name(dog_form.cleaned_data["breed"])
+			dog.color = dog_form.cleaned_data["color"]
+			dog.sex = dog_form.cleaned_data["sex"]
+			dog.coat_type = dog_form.cleaned_data["coat_type"]
+			dog.dog_notes = dog_form.cleaned_data["dog_notes"]
+			dog.dog_issues = dog_form.cleaned_data["dog_issues"]
+			dog.save()
+			dog.owners.set(dog_form.cleaned_data["owners"])
+
+			if dog_form.cleaned_data["new_owner_name"]:
+				new_owner = Contacts.objects.create(
+					emisor=emisor,
+					name=dog_form.cleaned_data["new_owner_name"],
+					phone=dog_form.cleaned_data["new_owner_phone"],
+				)
+				dog.owners.add(new_owner)
+
+			if not dog.owners.exists():
+				dog.is_active = False
+				dog.save(update_fields=["is_active"])
+
+		appointments_url = reverse("appointments")
+		if dog.is_active:
+			appointments_url = f"{appointments_url}?dog_id={dog.pk}"
+		return redirect(appointments_url)
+
 	selected_dog = None
 	if request.method == "GET" and request.GET.get("dog_id"):
 		selected_dog = get_object_or_404(
@@ -52,10 +101,11 @@ def appointments(request):
 		else None
 	)
 	form = AppointmentForm(
-		request.POST or None,
+		request.POST if request.method == "POST" and not dog_registration else None,
 		instance=instance,
 		initial={"dog": selected_dog.pk} if selected_dog else None,
 		emisor=emisor,
+		user=request.user,
 	)
 	if request.method == "POST" and form.is_valid():
 		appointment = form.save(commit=False)
@@ -68,7 +118,7 @@ def appointments(request):
 
 	appointments = (
 		Appointment.objects.filter(dog__is_active=True, emisor=emisor)
-		.select_related("dog")
+		.select_related("dog", "performed_by__user")
 		.prefetch_related(
 			Prefetch(
 				"dog__owners",
@@ -92,6 +142,7 @@ def appointments(request):
 			}
 			for owner in appointment.dog.owners.all()
 		]
+		performer_name = appointment.performer_display_name()
 		owner_names = [owner["name"] for owner in owners]
 		service = service_labels.get(appointment.service_type, appointment.service_type)
 		calendar_events.append({
@@ -122,6 +173,8 @@ def appointments(request):
 				"dateInput": start.strftime("%Y-%m-%dT%H:%M"),
 				"discounts": appointment.discounts,
 				"notes": appointment.notes,
+				"performedById": appointment.performed_by_id,
+				"performedBy": performer_name,
 			},
 		})
 		status_counts[appointment.status] = status_counts.get(appointment.status, 0) + 1
@@ -131,6 +184,8 @@ def appointments(request):
 		"appointment_count": len(calendar_events),
 		"status_counts": status_counts,
 		"appointment_form": form,
+		"dog_form": dog_form,
+		"contact_form": contact_form,
 		"appointment_id": instance.pk if instance else appointment_id or "",
 		"original_status": (
 			request.POST.get("original_status", instance.status if instance else "PENDING")
@@ -138,4 +193,154 @@ def appointments(request):
 		"tax_rate": str(instance.tax_rate if instance else "21.00"),
 		"calendar_timezone": timezone.get_current_timezone_name(),
 		"open_create_dialog": selected_dog is not None,
+		"open_dog_dialog": dog_registration and dog_form.errors,
 	})
+
+
+@login_required
+def notification_settings(request):
+	return render(
+		request,
+		"appointments/notification_settings.html",
+		{
+			"push_enabled": (
+				push_is_configured()
+				and bool(settings.APPOINTMENT_REMINDER_CRON_SECRET)
+			),
+			"vapid_public_key": settings.WEB_PUSH_VAPID_PUBLIC_KEY,
+		},
+	)
+
+
+@login_required
+@require_POST
+def push_subscription_api(request):
+	if len(request.body) > 10_000:
+		return JsonResponse({"error": "La solicitud es demasiado grande."}, status=413)
+	try:
+		data = json.loads(request.body)
+	except (json.JSONDecodeError, UnicodeDecodeError):
+		return JsonResponse({"error": "El formato JSON no es válido."}, status=400)
+	if not isinstance(data, dict):
+		return JsonResponse({"error": "El cuerpo de la solicitud no es válido."}, status=400)
+
+	action = data.get("action")
+	endpoint = data.get("endpoint")
+	if action == "status":
+		subscription = PushSubscription.objects.filter(
+			user=request.user,
+			endpoint=endpoint,
+		).first()
+		if subscription is None:
+			return JsonResponse({"subscribed": False})
+		return JsonResponse({
+			"subscribed": True,
+			"remind_day_before": subscription.remind_day_before,
+			"remind_half_hour": subscription.remind_half_hour,
+		})
+
+	if action == "unsubscribe":
+		PushSubscription.objects.filter(
+			user=request.user,
+			endpoint=endpoint,
+		).delete()
+		return JsonResponse({"subscribed": False})
+
+	if action != "subscribe":
+		return JsonResponse({"error": "La acción no es válida."}, status=400)
+	if not (
+		push_is_configured()
+		and settings.APPOINTMENT_REMINDER_CRON_SECRET
+	):
+		return JsonResponse(
+			{"error": "Las notificaciones push todavía no están configuradas."},
+			status=503,
+		)
+
+	subscription_data = data.get("subscription")
+	if not isinstance(subscription_data, dict):
+		return JsonResponse({"error": "La suscripción no es válida."}, status=400)
+	endpoint = subscription_data.get("endpoint")
+	keys = subscription_data.get("keys")
+	if (
+		not _is_supported_push_endpoint(endpoint)
+		or not isinstance(keys, dict)
+		or not _is_valid_push_key(keys.get("p256dh"), minimum_length=80)
+		or not _is_valid_push_key(keys.get("auth"), minimum_length=16)
+	):
+		return JsonResponse(
+			{"error": "La suscripción push del navegador no es válida."},
+			status=400,
+		)
+
+	remind_day_before = data.get("remind_day_before")
+	remind_half_hour = data.get("remind_half_hour")
+	if type(remind_day_before) is not bool or type(remind_half_hour) is not bool:
+		return JsonResponse(
+			{"error": "Selecciona preferencias válidas para los recordatorios."},
+			status=400,
+		)
+
+	PushSubscription.objects.update_or_create(
+		endpoint=endpoint,
+		defaults={
+			"user": request.user,
+			"p256dh": keys["p256dh"],
+			"auth": keys["auth"],
+			"remind_day_before": remind_day_before,
+			"remind_half_hour": remind_half_hour,
+		},
+	)
+	return JsonResponse({"subscribed": True})
+
+
+@require_GET
+def dispatch_appointment_reminders(request):
+	secret = settings.APPOINTMENT_REMINDER_CRON_SECRET
+	if not secret:
+		return JsonResponse(
+			{"error": "El envío programado de recordatorios no está configurado."},
+			status=503,
+		)
+	if not secrets.compare_digest(
+		request.headers.get("Authorization", ""),
+		f"Bearer {secret}",
+	):
+		return JsonResponse({"error": "No autorizado."}, status=403)
+	if not push_is_configured():
+		return JsonResponse(
+			{"error": "Las claves Web Push no están configuradas."},
+			status=503,
+		)
+	return JsonResponse(dispatch_due_appointment_reminders())
+
+
+def _is_supported_push_endpoint(endpoint):
+	if not isinstance(endpoint, str) or len(endpoint) > 2048:
+		return False
+	try:
+		parsed = urlsplit(endpoint)
+		port = parsed.port
+	except ValueError:
+		return False
+	return (
+		parsed.scheme == "https"
+		and parsed.hostname in {
+			"fcm.googleapis.com",
+			"web.push.apple.com",
+			"updates.push.services.mozilla.com",
+		}
+		and port in (None, 443)
+		and bool(parsed.path)
+		and parsed.username is None
+		and parsed.password is None
+	)
+
+
+def _is_valid_push_key(value, minimum_length):
+	return (
+		isinstance(value, str)
+		and value.isascii()
+		and minimum_length <= len(value) <= 200
+		and all(character.isalnum() or character in "-_" for character in value)
+	)

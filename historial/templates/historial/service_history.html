@@ -13,10 +13,12 @@
                 <strong>{{ service_count }}</strong>
                 <span>servicios</span>
             </div>
-            <div class="history-total-collected">
-                <span>Total cobrado</span>
-                <strong>{{ total_collected|floatformat:2 }} €</strong>
-            </div>
+            {% if can_view_revenue %}
+                <div class="history-total-collected">
+                    <span>Total cobrado</span>
+                    <strong>{{ total_collected|floatformat:2 }} €</strong>
+                </div>
+            {% endif %}
         </div>
     </header>
 
@@ -47,6 +49,9 @@
                         <p class="contact-kicker">{{ service.date|date:"d/m/Y · H:i" }}</p>
                         <h2><a href="{% url 'service_history_detail' service.public_id %}">{{ service.dog_snapshot.name|default:service.dog.name }}</a></h2>
                         <p>{{ service.get_service_type_display }}</p>
+                        {% if service.performer_display_name %}
+                            <p>Realizado por: {{ service.performer_display_name }}</p>
+                        {% endif %}
                     </div>
                     {% if service.status == "COMPLETED" %}
                         <span class="history-status history-status--completed">Completado</span>

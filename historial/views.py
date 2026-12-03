@@ -24,23 +24,33 @@ def service_history(request):
 		if (date_from_value and date_from is None) or (date_to_value and date_to is None)
 		else ""
 	)
-	queryset = ServiceHistory.objects.filter(emisor=emisor).select_related("dog")
+	queryset = ServiceHistory.objects.filter(emisor=emisor).select_related(
+		"dog",
+		"performed_by__user",
+	)
 	if date_from:
 		queryset = queryset.filter(date__date__gte=date_from)
 	if date_to:
 		queryset = queryset.filter(date__date__lte=date_to)
 	service_history = list(queryset.order_by("-date", "-pk"))
-	return render(request, "historial/service_history.html", {
+	can_view_revenue = emisor.members.filter(
+		user=request.user,
+		role="OWNER",
+	).exists()
+	context = {
 		"service_history": service_history,
 		"service_count": len(service_history),
 		"date_from": date_from_value,
 		"date_to": date_to_value,
 		"date_filter_error": date_filter_error,
-		"total_collected": sum(
+		"can_view_revenue": can_view_revenue,
+	}
+	if can_view_revenue:
+		context["total_collected"] = sum(
 			(service.total_price for service in service_history),
 			Decimal("0.00"),
-		),
-	})
+		)
+	return render(request, "historial/service_history.html", context)
 
 
 @login_required
@@ -49,7 +59,10 @@ def service_history_detail(request, public_id):
 	if emisor is None:
 		raise Http404("La cuenta no tiene ningún negocio asignado.")
 	service = get_object_or_404(
-		ServiceHistory.objects.filter(emisor=emisor).select_related("dog").prefetch_related(
+		ServiceHistory.objects.filter(emisor=emisor).select_related(
+			"dog",
+			"performed_by__user",
+		).prefetch_related(
 			"dog__owners",
 		),
 		public_id=public_id,

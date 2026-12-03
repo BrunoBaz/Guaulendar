@@ -19,7 +19,12 @@ from django.templatetags.static import static
 from django.urls import include, path
 from django.views.generic import RedirectView
 
-from appointments.views import appointments
+from appointments.views import (
+    appointments,
+    dispatch_appointment_reminders,
+    notification_settings,
+    push_subscription_api,
+)
 from clients.views import contact_detail, contacts
 from dogs.views import dog_detail, dogs_list
 from historial.views import service_history, service_history_detail
@@ -50,6 +55,17 @@ urlpatterns = [
     path('dogs/<uuid:public_id>/', dog_detail, name='dog_detail'),
     path('service_history/', service_history, name='service_history'),
     path('service_history/<uuid:public_id>/', service_history_detail, name='service_history_detail'),
+    path('notifications/', notification_settings, name='notification_settings'),
+    path(
+        'notifications/api/subscription/',
+        push_subscription_api,
+        name='push_subscription_api',
+    ),
+    path(
+        'api/cron/appointment-reminders/',
+        dispatch_appointment_reminders,
+        name='dispatch_appointment_reminders',
+    ),
     path('', include('accounts.urls')),
     path('', include('invoicing.urls')),
     path('', appointments, name='appointments'),

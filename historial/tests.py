@@ -16,9 +16,16 @@ from .models import ServiceHistory
 class ServiceHistoryPageTests(TestCase):
 	def setUp(self):
 		self.emisor = Emisor.objects.create(name="Peluquería Guau", nif="B12345678")
-		user = get_user_model().objects.create_user(username="tester", password="clave")
-		EmisorMember.objects.create(emisor=self.emisor, user=user)
-		self.client.force_login(user)
+		self.user = get_user_model().objects.create_user(
+			username="tester",
+			email="owner@example.com",
+			password="clave",
+		)
+		self.membership = EmisorMember.objects.create(
+			emisor=self.emisor,
+			user=self.user,
+		)
+		self.client.force_login(self.user)
 
 	def test_history_cards_show_full_price_breakdown(self):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
@@ -112,6 +119,16 @@ class ServiceHistoryPageTests(TestCase):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
 		owner = Contacts.objects.create(name="Ana Ruiz", phone="555-0101", emisor=self.emisor)
 		owner.dogs.add(dog)
+		employee = get_user_model().objects.create_user(
+			username="empleado",
+			email="empleado@example.com",
+			password="clave",
+		)
+		employee_membership = EmisorMember.objects.create(
+			emisor=self.emisor,
+			user=employee,
+			role="STAFF",
+		)
 		service = ServiceHistory.objects.create(
 			emisor=self.emisor,
 			dog=dog,
@@ -127,6 +144,8 @@ class ServiceHistoryPageTests(TestCase):
 			tax_amount=Decimal("17.36"),
 			total_price=Decimal("91.74"),
 			notes="Corte de uñas incluido",
+			performed_by=employee_membership,
+			performed_by_name="empleado@example.com",
 		)
 
 		response = self.client.get(
@@ -140,11 +159,31 @@ class ServiceHistoryPageTests(TestCase):
 		self.assertContains(response, "100,00 €")
 		self.assertContains(response, "82,64 €")
 		self.assertContains(response, "91,74 €")
+		self.assertContains(response, "Realizado por")
+		self.assertContains(response, "empleado@example.com")
 		self.assertContains(response, "Corte de uñas incluido")
 		self.assertContains(
 			response,
 			f'href="{reverse("dog_detail", args=[dog.public_id])}"',
 		)
+
+	def test_staff_cannot_see_aggregate_revenue(self):
+		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		ServiceHistory.objects.create(
+			emisor=self.emisor,
+			dog=dog,
+			date=timezone.now(),
+			total_price=Decimal("91.74"),
+		)
+		self.membership.role = "STAFF"
+		self.membership.save(update_fields=["role"])
+
+		response = self.client.get(reverse("service_history"))
+
+		self.assertEqual(response.status_code, 200)
+		self.assertNotIn("total_collected", response.context)
+		self.assertNotContains(response, 'class="history-total-collected"')
+		self.assertContains(response, "91,74 €")
 
 	def test_history_detail_prefers_snapshotted_dog_and_owners(self):
 		dog = Dog.objects.create(name="Luna actual", emisor=self.emisor)

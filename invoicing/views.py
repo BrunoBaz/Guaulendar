@@ -1,12 +1,24 @@
+from smtplib import SMTPException
+
+import httpx
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
 from django.http import Http404
-from django.shortcuts import get_object_or_404, redirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from historial.models import ServiceHistory
 
-from .models import emisor_for_user
+from .forms import EmployeeInvitationForm
+from .models import EmployeeInvitation, EmisorMember, emisor_for_user
+from .services.employee_invitations import (
+    InvitationEmailDeliveryError,
+    issue_employee_invitation,
+    send_employee_invitation_email,
+)
 from .services.invoices import (
     InvoicingError,
     invoice_for_service,
@@ -50,3 +62,79 @@ def invoice_service(request, public_id):
     else:
         messages.success(request, f"Factura {invoice.number} enviada a la AEAT.")
     return detail
+
+
+@login_required
+def employees(request):
+    membership = (
+        EmisorMember.objects.filter(user=request.user, emisor__is_active=True)
+        .select_related("emisor")
+        .order_by("emisor_id")
+        .first()
+    )
+    if membership is None:
+        raise Http404("La cuenta no tiene ningún negocio asignado.")
+    if membership.role != "OWNER":
+        raise PermissionDenied
+    emisor = membership.emisor
+
+    form = EmployeeInvitationForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        email = form.cleaned_data["email"]
+        User = get_user_model()
+        existing_user = (
+            User.objects.filter(username__iexact=email).first()
+            or User.objects.filter(email__iexact=email).order_by("pk").first()
+        )
+        if existing_user and EmisorMember.objects.filter(
+            emisor=emisor,
+            user=existing_user,
+        ).exists():
+            form.add_error("email", "Esta persona ya pertenece a esta empresa.")
+        else:
+            try:
+                with transaction.atomic():
+                    invitation, token = issue_employee_invitation(
+                        emisor=emisor,
+                        email=email,
+                        invited_by=request.user,
+                    )
+                    send_employee_invitation_email(
+                        request,
+                        invitation,
+                        token,
+                    )
+            except (
+                InvitationEmailDeliveryError,
+                httpx.HTTPError,
+                SMTPException,
+                OSError,
+            ) as error:
+                form.add_error(
+                    None,
+                    f"No se pudo enviar el correo de invitación: {error}",
+                )
+            else:
+                messages.success(
+                    request,
+                    f"Invitación enviada a {email}. El enlace caduca en 7 días.",
+                )
+                return redirect("employees")
+
+    return render(
+        request,
+        "invoicing/employees.html",
+        {
+            "form": form,
+            "employees": (
+                EmisorMember.objects.filter(emisor=emisor, role="STAFF")
+                .select_related("user")
+                .order_by("user__email", "user__username")
+            ),
+            "invitations": EmployeeInvitation.objects.filter(
+                emisor=emisor,
+                accepted_at__isnull=True,
+            ),
+            "emisor": emisor,
+        },
+    )

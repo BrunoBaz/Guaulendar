@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load static %}
+{% block content %}
+<section class="notification-settings-page" id="notification-settings"
+    data-public-key="{{ vapid_public_key }}"
+    data-configured="{{ push_enabled|yesno:'true,false' }}"
+    data-api-url="{% url 'push_subscription_api' %}">
+    <header class="contacts-heading">
+        <div>
+            <p class="contacts-eyebrow">GUAULENDAR / CUENTA</p>
+            <h1>Recordatorios <span>de citas</span></h1>
+            <p class="contacts-intro">
+                Recibe avisos en este dispositivo para las citas que tienes asignadas
+                y las citas de las empresas que administras.
+            </p>
+        </div>
+    </header>
+
+    <form class="notification-settings-card" id="notification-settings-form">
+        {% csrf_token %}
+        <h2>Preferencias de este dispositivo</h2>
+        <label class="notification-setting">
+            <input type="checkbox" name="remind_day_before" checked>
+            <span>
+                <strong>Un día antes</strong>
+                <small>Recibir un recordatorio 24 horas antes de la cita.</small>
+            </span>
+        </label>
+        <label class="notification-setting">
+            <input type="checkbox" name="remind_half_hour" checked>
+            <span>
+                <strong>Media hora antes</strong>
+                <small>Recibir un segundo aviso 30 minutos antes de la cita.</small>
+            </span>
+        </label>
+
+        <div class="notification-settings-actions">
+            <button class="contact-dialog__button contact-dialog__button--primary"
+                id="enable-push-notifications" type="button" disabled>
+                Activar notificaciones
+            </button>
+            <button class="contact-dialog__button contact-dialog__button--secondary"
+                id="disable-push-notifications" type="button" hidden>
+                Desactivar en este dispositivo
+            </button>
+        </div>
+        <p class="notification-settings-status" id="push-notification-status"
+            role="status" aria-live="polite">
+            Este dispositivo todavía no está suscrito a las notificaciones.
+        </p>
+        {% if not push_enabled %}
+            <p class="notification-settings-help" role="note">
+                El servicio de notificaciones no está configurado todavía.
+            </p>
+        {% endif %}
+    </form>
+
+    <p class="notification-settings-help">
+        En iPhone, instala Guaulendar en la pantalla de inicio y abre la aplicación
+        desde allí para poder activar las notificaciones. El navegador también debe
+        tener permiso para mostrarlas.
+    </p>
+</section>
+<script src="{% static 'js/appointment-reminders.js' %}" defer></script>
+{% endblock %}

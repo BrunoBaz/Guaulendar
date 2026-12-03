@@ -179,6 +179,47 @@ class EmisorMember(models.Model):
         return f"{self.user} · {self.emisor}"
 
 
+class EmployeeInvitation(models.Model):
+    """Invitación de un negocio a una cuenta de empleado."""
+
+    emisor = models.ForeignKey(
+        Emisor,
+        on_delete=models.CASCADE,
+        related_name="employee_invitations",
+    )
+    email = models.EmailField(max_length=254)
+    token_hash = models.CharField(max_length=64, unique=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="employee_invitations_sent",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "invitación de empleado"
+        verbose_name_plural = "invitaciones de empleados"
+        ordering = ("-updated_at", "-pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["emisor", "email"],
+                name="invoicing_unique_invite_email",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.email} · {self.emisor}"
+
+    @property
+    def is_expired(self):
+        return self.expires_at <= timezone.now()
+
+
 def emisor_for_user(user):
     """Negocio activo del usuario: el primero del que es miembro."""
     if not getattr(user, "is_authenticated", False):

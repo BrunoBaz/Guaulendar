@@ -72,3 +72,46 @@ self.addEventListener("fetch", (event) => {
         );
     }
 });
+
+self.addEventListener("push", (event) => {
+    let payload = {};
+    if (event.data) {
+        try {
+            payload = event.data.json();
+        } catch {
+            payload = { body: event.data.text() };
+        }
+    }
+    if (!payload || typeof payload !== "object") {
+        payload = {};
+    }
+
+    event.waitUntil(
+        self.registration.showNotification(payload.title || "Guaulendar", {
+            body: payload.body || "Tienes un próximo recordatorio de cita.",
+            icon: `${STATIC_PREFIX}images/guaulendar-android-icon-192.png`,
+            badge: `${STATIC_PREFIX}images/guaulendar-favicon-48.png`,
+            tag: payload.tag || "guaulendar-appointment-reminder",
+            data: { url: payload.url || "/" },
+        }),
+    );
+});
+
+self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    const targetUrl = new URL(event.notification.data?.url || "/", self.location.origin);
+    if (targetUrl.origin !== self.location.origin) {
+        return;
+    }
+
+    event.waitUntil(
+        self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
+            const appWindow = clients.find((client) => new URL(client.url).origin === self.location.origin);
+            if (appWindow) {
+                appWindow.navigate(targetUrl.href);
+                return appWindow.focus();
+            }
+            return self.clients.openWindow(targetUrl.href);
+        }),
+    );
+});

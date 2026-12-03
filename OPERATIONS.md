@@ -39,3 +39,61 @@ del administrador de Django. Los eventos guardan el estado anterior y posterior
 de los campos relevantes; los eventos no se pueden crear o eliminar desde el
 administrador. Las modificaciones masivas que evitan `Appointment.save()` no
 generan eventos.
+
+## Recordatorios push de citas
+
+Las notificaciones usan Web Push estándar y VAPID; no requieren una cuenta con un
+proveedor de notificaciones. Cada usuario activa los avisos por dispositivo desde
+**Configuración → Notificaciones**. Puede elegir avisos 24 horas y/o 30 minutos
+antes. Se notifican el propietario y la persona asignada a la cita.
+
+### Claves de Web Push
+
+Genera un par de claves VAPID una sola vez, en un equipo de confianza:
+
+```powershell
+vapid --gen --applicationServerKey
+```
+
+El comando imprime la clave pública para `WEB_PUSH_VAPID_PUBLIC_KEY` y crea
+`private_key.pem`. Convierte la clave privada a DER codificado en base64url para
+guardarla como secreto `WEB_PUSH_VAPID_PRIVATE_KEY` en Vercel:
+
+```powershell
+python -c "import base64; from cryptography.hazmat.primitives import serialization; key=serialization.load_pem_private_key(open('private_key.pem','rb').read(), password=None); print(base64.urlsafe_b64encode(key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())).decode().rstrip('='))"
+```
+
+Configura también `WEB_PUSH_VAPID_SUBJECT` con una dirección `mailto:` de contacto
+y `APPOINTMENT_REMINDER_CRON_SECRET` con un valor aleatorio largo. No guardes las
+claves privadas ni el secreto del cron en el repositorio. Después de configurar
+las variables, ejecuta las migraciones.
+
+Puedes generar el secreto del cron localmente con:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Conserva el mismo par VAPID al renovar despliegues; cambiarlo invalida las
+suscripciones existentes.
+
+### Cron externo en Vercel Hobby
+
+Vercel Hobby no admite ejecución de cron por minuto. Configura un proveedor de
+cron HTTP externo para hacer una petición **GET cada minuto** a:
+
+```text
+https://<dominio-de-produccion>/api/cron/appointment-reminders/
+```
+
+Incluye esta cabecera, sustituyendo el marcador por el valor configurado en
+`APPOINTMENT_REMINDER_CRON_SECRET`:
+
+```text
+Authorization: Bearer <secreto>
+```
+
+La ruta devuelve un resumen JSON de los avisos enviados y rechaza peticiones sin
+el secreto. Solo las citas pendientes o confirmadas pueden generar avisos. En
+iPhone, Guaulendar debe estar añadida a la pantalla de inicio y abierta como app
+web; en todos los dispositivos se requiere permiso para mostrar notificaciones.
