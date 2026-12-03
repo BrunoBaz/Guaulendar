@@ -145,6 +145,20 @@ def dispatch_due_appointment_reminders(now=None):
 						reminder_type,
 						status_code or "unknown",
 					)
+				except Exception as error:
+					# Red de seguridad: pywebpush puede lanzar errores de red
+					# (requests.exceptions) que no son WebPushException. Sin esto la
+					# entrega quedaría bloqueada en SENDING hasta caducar el lease.
+					_mark_delivery_failed(
+						delivery,
+						None,
+						detail=f"{type(error).__name__}: {error}",
+					)
+					stats["failed"] += 1
+					logger.exception(
+						"Appointment push failed unexpectedly: reminder=%s",
+						reminder_type,
+					)
 				else:
 					delivery.status = "SENT"
 					delivery.sent_at = now
@@ -402,7 +416,7 @@ def _claim_delivery(appointment, subscription, reminder_type, now):
 	return delivery
 
 
-def _mark_delivery_failed(delivery, status_code):
+def _mark_delivery_failed(delivery, status_code, detail=""):
 	permanent_failure = status_code in (404, 410)
 	delivery.status = (
 		"FAILED"
@@ -410,9 +424,10 @@ def _mark_delivery_failed(delivery, status_code):
 		else "PENDING"
 	)
 	delivery.locked_until = None
-	delivery.last_error = (
-		f"Push service returned HTTP {status_code}."
-		if status_code
-		else "Push service request failed."
-	)
+	if detail:
+		delivery.last_error = detail[:120]
+	elif status_code:
+		delivery.last_error = f"Push service returned HTTP {status_code}."
+	else:
+		delivery.last_error = "Push service request failed."
 	delivery.save(update_fields=("status", "locked_until", "last_error"))
