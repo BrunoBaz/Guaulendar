@@ -1,17 +1,32 @@
 import json
+import re
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.test import TestCase, override_settings
+from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 
+from clients.models import Contacts
 from dogs.models import Dog
 from invoicing.models import Emisor, EmisorMember
 
-from .models import Appointment, AppointmentReminderDelivery, PushSubscription
-from .reminders import dispatch_due_appointment_reminders
+from .models import (
+	Appointment,
+	AppointmentAuditEvent,
+	AppointmentEmailReminderDelivery,
+	AppointmentReminderDelivery,
+	PushSubscription,
+)
+from .reminders import (
+	appointment_confirmation_token,
+	dispatch_due_appointment_email_reminders,
+	dispatch_due_appointment_reminders,
+)
 
 
 @override_settings(
@@ -165,6 +180,34 @@ class AppointmentReminderCronEndpointTests(TestCase):
 		self.assertEqual(response.json()["sent"], 1)
 		dispatch.assert_called_once_with()
 
+	@override_settings(
+		WEB_PUSH_VAPID_PUBLIC_KEY="",
+		WEB_PUSH_VAPID_PRIVATE_KEY="",
+		MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}},
+	)
+	def test_email_reminders_run_without_web_push_keys(self):
+		with (
+			patch("appointments.views.dispatch_due_appointment_reminders") as push_dispatch,
+			patch(
+				"appointments.views.dispatch_due_appointment_email_reminders",
+				return_value={
+					"considered": 1,
+					"sent": 1,
+					"failed": 0,
+					"configured": True,
+				},
+			) as email_dispatch,
+		):
+			response = self.client.get(
+				self.url,
+				HTTP_AUTHORIZATION="Bearer cron-secret",
+			)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(response.json()["email_sent"], 1)
+		push_dispatch.assert_not_called()
+		email_dispatch.assert_called_once()
+
 
 @override_settings(
 	WEB_PUSH_VAPID_PUBLIC_KEY="public-key",
@@ -281,3 +324,106 @@ class AppointmentReminderDispatchTests(TestCase):
 			).count(),
 			1,
 		)
+
+
+@override_settings(
+	ALLOWED_HOSTS=["example.com", "testserver"],
+	MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
+)
+class AppointmentEmailReminderTests(TestCase):
+	def setUp(self):
+		self.emisor = Emisor.objects.create(name="Peluquería Guau", nif="B45678901")
+		self.dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		self.contact = Contacts.objects.create(
+			name="Ana Ruiz",
+			phone="555-0101",
+			email="ana@example.com",
+			emisor=self.emisor,
+		)
+		self.contact.dogs.add(self.dog)
+		self.now = timezone.now().replace(second=0, microsecond=0)
+		self.appointment = Appointment.objects.create(
+			dog=self.dog,
+			date=self.now + timedelta(days=1, minutes=-5),
+			service_type="BAÑO",
+			status="PENDING",
+		)
+		self.request = RequestFactory().get(
+			"/",
+			secure=True,
+			HTTP_HOST="example.com",
+		)
+
+	def test_reminder_email_is_sent_once_and_contains_confirmation_link(self):
+		first_run = dispatch_due_appointment_email_reminders(
+			self.request,
+			self.now,
+		)
+		second_run = dispatch_due_appointment_email_reminders(
+			self.request,
+			self.now + timedelta(minutes=1),
+		)
+
+		self.assertEqual(first_run["sent"], 1)
+		self.assertEqual(second_run["sent"], 0)
+		self.assertEqual(len(mail.outbox), 1)
+		self.assertEqual(mail.outbox[0].to, [self.contact.email])
+		self.assertIn("Recordatorio de cita", mail.outbox[0].subject)
+		html = mail.outbox[0].alternatives[0][0]
+		match = re.search(r'href="([^"]+)"', html)
+		self.assertIsNotNone(match)
+		self.assertIn("Revisar y confirmar cita", html)
+		self.assertEqual(
+			AppointmentEmailReminderDelivery.objects.filter(
+				appointment=self.appointment,
+				contact=self.contact,
+				status="SENT",
+			).count(),
+			1,
+		)
+
+		confirmation_url = urlsplit(match.group(1))
+		path = confirmation_url.path
+		get_response = self.client.get(path)
+		self.assertEqual(get_response.status_code, 200)
+		self.assertContains(get_response, "Aceptar y confirmar cita")
+		self.appointment.refresh_from_db()
+		self.assertEqual(self.appointment.status, "PENDING")
+
+		response = self.client.post(path, follow=True)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertContains(response, "Esta cita ya estaba confirmada")
+		self.appointment.refresh_from_db()
+		self.assertEqual(self.appointment.status, "CONFIRMED")
+		event = AppointmentAuditEvent.objects.filter(
+			appointment_id=self.appointment.pk,
+		).latest("changed_at")
+		self.assertEqual(event.action, "UPDATED")
+		self.assertEqual(event.changes["status"]["after"], "CONFIRMED")
+
+	def test_confirmation_link_stops_working_when_appointment_changes(self):
+		token = appointment_confirmation_token(self.appointment, self.contact)
+		self.appointment.date += timedelta(minutes=30)
+		self.appointment.save(update_fields=["date"])
+
+		response = self.client.get(
+			reverse("appointment_email_confirmation", args=[token])
+		)
+
+		self.assertEqual(response.status_code, 410)
+
+	def test_confirmed_appointment_reminder_does_not_offer_an_acceptance_link(self):
+		self.appointment.status = "CONFIRMED"
+		self.appointment.save(update_fields=["status"])
+
+		stats = dispatch_due_appointment_email_reminders(
+			self.request,
+			self.now,
+		)
+
+		self.assertEqual(stats["sent"], 1)
+		self.assertEqual(len(mail.outbox), 1)
+		self.assertIn("La cita ya está confirmada", mail.outbox[0].body)
+		html = mail.outbox[0].alternatives[0][0]
+		self.assertNotIn("appointment_email_confirmation", html)

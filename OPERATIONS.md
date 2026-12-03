@@ -45,7 +45,11 @@ generan eventos.
 Las notificaciones usan Web Push estándar y VAPID; no requieren una cuenta con un
 proveedor de notificaciones. Cada usuario activa los avisos por dispositivo desde
 **Configuración → Notificaciones**. Puede elegir avisos 24 horas y/o 30 minutos
-antes. Se notifican el propietario y la persona asignada a la cita.
+antes. Se notifican el propietario y la persona asignada a la cita. Además, se
+envía un recordatorio por correo a los responsables activos del perro que tengan email,
+24 horas antes de la cita. Si esta todavía está pendiente, el correo permite abrir
+una página segura y confirmar la cita; el estado pasa a **Confirmada** tras pulsar
+el botón de aceptación en esa página.
 
 ### Claves de Web Push
 
@@ -64,9 +68,12 @@ python -c "import base64; from cryptography.hazmat.primitives import serializati
 ```
 
 Configura también `WEB_PUSH_VAPID_SUBJECT` con una dirección `mailto:` de contacto
-y `APPOINTMENT_REMINDER_CRON_SECRET` con un valor aleatorio largo. No guardes las
-claves privadas ni el secreto del cron en el repositorio. Después de configurar
-las variables, ejecuta las migraciones.
+y `APPOINTMENT_REMINDER_CRON_SECRET` con un valor aleatorio largo. El secreto del
+cron también es necesario para los recordatorios por correo aunque no se habilite
+Web Push. Si solo se quieren enviar correos, no hacen falta las claves VAPID, pero
+sí Brevo o un servidor SMTP y el secreto del cron. No guardes las claves privadas
+ni el secreto del cron en el repositorio. Después de configurar las variables,
+ejecuta las migraciones.
 
 Puedes generar el secreto del cron localmente con:
 
@@ -94,7 +101,9 @@ Authorization: Bearer <secreto>
 ```
 
 La ruta devuelve un resumen JSON de los avisos enviados y rechaza peticiones sin
-el secreto. Solo las citas pendientes o confirmadas pueden generar avisos. En
+el secreto. El cron procesa tanto push como correos y debe ejecutarse aunque no se
+usen avisos push, siempre que haya un servicio de correo configurado. Solo las citas
+pendientes o confirmadas pueden generar avisos. En
 iPhone, Guaulendar debe estar añadida a la pantalla de inicio y abierta como app
 web; en todos los dispositivos se requiere permiso para mostrar notificaciones.
 

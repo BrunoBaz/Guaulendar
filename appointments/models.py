@@ -338,3 +338,44 @@ class AppointmentReminderDelivery(models.Model):
 
 	def __str__(self):
 		return f"Cita #{self.appointment_id} · {self.get_reminder_type_display()}"
+
+
+class AppointmentEmailReminderDelivery(models.Model):
+	STATUS_CHOICES = [
+		("PENDING", "Pendiente"),
+		("SENDING", "Enviando"),
+		("SENT", "Enviado"),
+		("FAILED", "Fallido"),
+	]
+
+	appointment = models.ForeignKey(
+		Appointment,
+		on_delete=models.CASCADE,
+		related_name="email_reminder_deliveries",
+	)
+	contact = models.ForeignKey(
+		"clients.Contacts",
+		on_delete=models.CASCADE,
+		related_name="appointment_email_reminder_deliveries",
+	)
+	appointment_date = models.DateTimeField()
+	status = models.CharField(
+		max_length=10,
+		choices=STATUS_CHOICES,
+		default="PENDING",
+	)
+	attempts = models.PositiveSmallIntegerField(default=0)
+	locked_until = models.DateTimeField(null=True, blank=True)
+	sent_at = models.DateTimeField(null=True, blank=True)
+	last_error = models.CharField(max_length=120, blank=True)
+
+	class Meta:
+		constraints = [
+			models.UniqueConstraint(
+				fields=("appointment", "contact", "appointment_date"),
+				name="appointments_unique_email_reminder_delivery",
+			),
+		]
+
+	def __str__(self):
+		return f"Cita #{self.appointment_id} · correo {self.contact_id}"

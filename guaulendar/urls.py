@@ -20,6 +20,7 @@ from django.urls import include, path
 from django.views.generic import RedirectView
 
 from appointments.views import (
+    appointment_email_confirmation,
     appointments,
     dispatch_appointment_reminders,
     notification_settings,
@@ -65,6 +66,11 @@ urlpatterns = [
         'api/cron/appointment-reminders/',
         dispatch_appointment_reminders,
         name='dispatch_appointment_reminders',
+    ),
+    path(
+        'appointments/confirm/<str:token>/',
+        appointment_email_confirmation,
+        name='appointment_email_confirmation',
     ),
     path('', include('accounts.urls')),
     path('', include('invoicing.urls')),

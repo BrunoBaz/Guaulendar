@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Recordatorio de cita</title>
+</head>
+<body style="margin:0;padding:24px;background:#f4f7f5;color:#17211f;font:16px/1.5 Arial,sans-serif">
+    <main style="max-width:560px;margin:0 auto;padding:24px;background:#fff;border-radius:12px">
+        <p style="margin-top:0;color:#55756a;font-size:13px;font-weight:bold;letter-spacing:.08em">
+            {{ business_name }}
+        </p>
+        <h1 style="font-size:24px">Recordatorio de cita</h1>
+        <p>Te recordamos la cita de <strong>{{ dog_name }}</strong>:</p>
+        <p><strong>{{ service_name }}</strong><br>{{ appointment_date }}</p>
+        {% if already_confirmed %}
+            <p>La cita ya está confirmada.</p>
+        {% elif confirmation_url %}
+            <p>Si vas a asistir, puedes revisar y confirmar la cita:</p>
+            <p style="margin:24px 0">
+                <a href="{{ confirmation_url }}"
+                    style="display:inline-block;padding:12px 20px;border-radius:6px;background:#176b55;color:#fff;text-decoration:none;font-weight:bold">
+                    Revisar y confirmar cita
+                </a>
+            </p>
+            <p style="font-size:13px;color:#52615c">
+                El enlace abrirá una página para confirmar la cita.
+            </p>
+        {% endif %}
+        <p style="font-size:13px;color:#52615c">
+            Si no reconoces esta cita, ponte en contacto con la peluquería.
+        </p>
+    </main>
+</body>
+</html>

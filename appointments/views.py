@@ -14,7 +14,7 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from clients.forms import createNewContactForm
 from clients.models import Contacts
@@ -31,7 +31,12 @@ from invoicing.services.invoices import (
 from historial.models import ServiceHistory
 from .forms import AppointmentForm
 from .models import Appointment, AppointmentAuditEvent, PushSubscription
-from .reminders import dispatch_due_appointment_reminders, push_is_configured
+from .reminders import (
+	dispatch_due_appointment_email_reminders,
+	dispatch_due_appointment_reminders,
+	get_appointment_email_confirmation,
+	push_is_configured,
+)
 
 CALENDAR_APPOINTMENT_DURATION = timedelta(minutes=90)
 SERVICE_CLASS_NAMES = {
@@ -324,6 +329,44 @@ def notification_settings(request):
 	)
 
 
+@require_http_methods(["GET", "POST"])
+def appointment_email_confirmation(request, token):
+	if request.method == "POST":
+		with transaction.atomic():
+			appointment, _contact = get_appointment_email_confirmation(
+				token,
+				lock=True,
+			)
+			if appointment is None or appointment.status not in {"PENDING", "CONFIRMED"}:
+				return render(
+					request,
+					"appointments/appointment_email_confirmation.html",
+					{"confirmation_invalid": True},
+					status=410,
+				)
+			if appointment.status == "PENDING":
+				appointment.status = "CONFIRMED"
+				appointment.save(actor=None, update_fields=["status"])
+		return redirect("appointment_email_confirmation", token=token)
+
+	appointment, _contact = get_appointment_email_confirmation(token)
+	if appointment is None or appointment.status not in {"PENDING", "CONFIRMED"}:
+		return render(
+			request,
+			"appointments/appointment_email_confirmation.html",
+			{"confirmation_invalid": True},
+			status=410,
+		)
+	return render(
+		request,
+		"appointments/appointment_email_confirmation.html",
+		{
+			"appointment": appointment,
+			"already_confirmed": appointment.status == "CONFIRMED",
+		},
+	)
+
+
 @login_required
 @require_POST
 def push_subscription_api(request):
@@ -419,12 +462,30 @@ def dispatch_appointment_reminders(request):
 		f"Bearer {secret}",
 	):
 		return JsonResponse({"error": "No autorizado."}, status=403)
-	if not push_is_configured():
+	push_configured = push_is_configured()
+	email_stats = dispatch_due_appointment_email_reminders(request)
+	if not push_configured and not email_stats["configured"]:
 		return JsonResponse(
-			{"error": "Las claves Web Push no están configuradas."},
+			{"error": "Configura Web Push o un servicio de correo para los recordatorios."},
 			status=503,
 		)
-	return JsonResponse(dispatch_due_appointment_reminders())
+	push_stats = (
+		dispatch_due_appointment_reminders()
+		if push_configured
+		else {
+			"considered": 0,
+			"sent": 0,
+			"failed": 0,
+			"stale_subscriptions": 0,
+		}
+	)
+	return JsonResponse({
+		**push_stats,
+		"email_considered": email_stats["considered"],
+		"email_sent": email_stats["sent"],
+		"email_failed": email_stats["failed"],
+		"email_configured": email_stats["configured"],
+	})
 
 
 def _is_supported_push_endpoint(endpoint):

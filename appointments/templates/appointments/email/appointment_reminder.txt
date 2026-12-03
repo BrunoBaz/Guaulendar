@@ -1,0 +1,13 @@
+Hola:
+
+Te recordamos la cita de {{ dog_name }} en {{ business_name }}:
+{{ service_name }} · {{ appointment_date }}.
+
+{% if already_confirmed %}
+La cita ya está confirmada.
+{% elif confirmation_url %}
+Puedes revisar y confirmar la cita aquí:
+{{ confirmation_url }}
+{% endif %}
+
+Si no reconoces esta cita, ponte en contacto con la peluquería.
