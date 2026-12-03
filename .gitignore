@@ -9,3 +9,4 @@ media/
 .neon
 node_modules/
 .private/
+/private/private_key.pem

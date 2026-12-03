@@ -463,6 +463,7 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertContains(response, 'id="next-appointment"')
 		self.assertContains(response, 'data-timezone=')
 		self.assertContains(response, 'type="datetime-local"')
+		self.assertContains(response, 'step="60"')
 		self.assertContains(response, "appointment-dog-select")
 		self.assertContains(response, f'<option value="{dog.pk}">Luna · Ana Ruiz</option>')
 		self.assertContains(response, 'id="appointments-filter" type="search"')

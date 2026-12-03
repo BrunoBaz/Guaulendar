@@ -605,6 +605,7 @@ document.addEventListener("DOMContentLoaded", () => {
         nowIndicator: true,
         allDaySlot: false,
         slotDuration: "00:30:00",
+        snapDuration: "00:01:00",
         slotLabelInterval: "01:00",
         slotMinTime: "00:00:00",
         slotMaxTime: "24:00:00",

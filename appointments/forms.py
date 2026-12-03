@@ -52,7 +52,7 @@ class AppointmentForm(forms.ModelForm):
                 attrs={
                     "type": "datetime-local",
                     "class": "appointment-create-dialog__input",
-                    "step": "1800",
+                    "step": "60",
                 },
             ),
             "price": forms.NumberInput(
