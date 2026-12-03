@@ -90,7 +90,7 @@ self.addEventListener("push", (event) => {
         self.registration.showNotification(payload.title || "Guaulendar", {
             body: payload.body || "Tienes un próximo recordatorio de cita.",
             icon: `${STATIC_PREFIX}images/guaulendar-android-icon-192.png`,
-            badge: `${STATIC_PREFIX}images/guaulendar-favicon-48.png`,
+            badge: `${STATIC_PREFIX}images/guaulendar-notification-badge.png`,
             tag: payload.tag || "guaulendar-appointment-reminder",
             data: { url: payload.url || "/" },
         }),
