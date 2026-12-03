@@ -23,6 +23,18 @@ class createNewContactForm(forms.Form):
             }
         ),
     )
+    email = forms.EmailField(
+        label="Correo electrónico para facturas",
+        max_length=254,
+        required=False,
+        widget=forms.EmailInput(
+            attrs={
+                "id": "contact-email",
+                "placeholder": "Ej. ana@correo.com",
+                "autocomplete": "email",
+            }
+        ),
+    )
 
     nif = forms.CharField(
         label="NIF",
@@ -46,6 +58,7 @@ class createNewContactForm(forms.Form):
             self.initial.update({
                 "name": instance.name,
                 "phone": instance.phone,
+                "email": instance.email,
                 "nif": instance.nif,
                 "is_active": instance.is_active,
                 "descartable": instance.descartable,

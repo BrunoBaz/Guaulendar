@@ -123,6 +123,9 @@
         {{ appointment_form.discounts_json }}
         {{ appointment_form.payment_method }}
         {{ appointment_form.payment_method.errors }}
+        <input type="hidden" name="ticket_delivery" id="ticket-delivery" value="{{ ticket_delivery }}">
+        <input type="hidden" name="recipient_contact_id" id="ticket-recipient-contact-id"
+            value="{{ ticket_recipient_contact_id }}">
         <footer class="contact-dialog__actions">
             <button class="contact-dialog__button contact-dialog__button--secondary"
                 id="open-dog-dialog" type="button" aria-haspopup="dialog"
@@ -169,6 +172,26 @@
             <option value="CASH">Efectivo</option>
             <option value="CARD">Tarjeta</option>
         </select>
+    </div>
+    <div class="contact-dialog__field">
+        <label for="ticket-delivery-choice">Entrega del ticket</label>
+        <select id="ticket-delivery-choice" class="appointment-create-dialog__input" required>
+            <option value="">Selecciona una opción</option>
+            <option value="PHYSICAL">Físico · imprimir ticket</option>
+            <option value="DIGITAL">Digital · enviar PDF por correo</option>
+        </select>
+    </div>
+    <div class="contact-dialog__field" id="ticket-recipient-field" hidden>
+        <label for="ticket-recipient-choice">Enviar factura a</label>
+        <select id="ticket-recipient-choice" class="appointment-create-dialog__input">
+            <option value="">Selecciona un contacto</option>
+        </select>
+        <p id="ticket-recipient-empty" class="appointment-pricing-dialog__error" hidden>
+            No hay contactos con correo para este perro.
+            <a href="{% url 'contacts' %}" target="_blank" rel="noopener noreferrer">
+                Añade un correo desde Contactos
+            </a>
+        </p>
     </div>
     <footer class="contact-dialog__actions">
         <button class="contact-dialog__button contact-dialog__button--secondary"

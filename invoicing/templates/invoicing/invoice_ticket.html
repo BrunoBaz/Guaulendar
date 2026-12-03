@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Factura simplificada {{ invoice.number }}</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            padding: 16px;
+            color: #17211f;
+            font: 14px/1.45 Arial, sans-serif;
+        }
+
+        .ticket {
+            width: 72mm;
+            max-width: 100%;
+            margin: 0 auto;
+        }
+
+        .ticket-header,
+        .ticket-center {
+            text-align: center;
+        }
+
+        h1 {
+            margin: 0 0 4px;
+            font-size: 19px;
+        }
+
+        h2 {
+            margin: 16px 0 4px;
+            font-size: 15px;
+        }
+
+        p {
+            margin: 3px 0;
+            overflow-wrap: anywhere;
+        }
+
+        .ticket-rule {
+            margin: 12px 0;
+            border: 0;
+            border-top: 1px dashed #7b8582;
+        }
+
+        .ticket-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .ticket-total {
+            margin-top: 8px;
+            font-size: 17px;
+            font-weight: 700;
+        }
+
+        .ticket-qr {
+            display: block;
+            width: 32mm;
+            height: 32mm;
+            margin: 12px auto;
+            object-fit: contain;
+        }
+
+        .ticket-actions {
+            display: flex;
+            justify-content: center;
+            gap: 8px;
+            margin: 20px auto;
+        }
+
+        .ticket-actions button,
+        .ticket-actions a {
+            display: inline-flex;
+            align-items: center;
+            padding: 8px 14px;
+            cursor: pointer;
+            border: 1px solid #7b8582;
+            border-radius: 4px;
+            background: #fff;
+            color: inherit;
+            font: inherit;
+            text-decoration: none;
+        }
+
+        .ticket-notifications {
+            max-width: 72mm;
+            margin: 0 auto 16px;
+            color: #8a1c16;
+        }
+
+        @page {
+            margin: 4mm;
+        }
+
+        @media print {
+            body {
+                padding: 0;
+                font-size: 11px;
+            }
+
+            .ticket {
+                width: 72mm;
+                margin: 0;
+            }
+
+            .ticket-actions {
+                display: none;
+            }
+
+            .ticket-notifications {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    {% if messages %}
+        <div class="ticket-notifications" role="status">
+            {% for message in messages %}
+                <p>{{ message }}</p>
+            {% endfor %}
+        </div>
+    {% endif %}
+    <main class="ticket">
+        <header class="ticket-header">
+            <h1>{{ invoice.emisor.trade_name|default:invoice.emisor.name }}</h1>
+            {% if invoice.emisor.trade_name and invoice.emisor.trade_name != invoice.emisor.name %}
+                <p>{{ invoice.emisor.name }}</p>
+            {% endif %}
+            <p>NIF: {{ invoice.emisor.nif }}</p>
+            {% if invoice.emisor.fiscal_address %}
+                <p>{{ invoice.emisor.fiscal_address|linebreaksbr }}</p>
+            {% endif %}
+        </header>
+
+        <hr class="ticket-rule">
+        <p class="ticket-center"><strong>FACTURA SIMPLIFICADA</strong></p>
+        <p>Número: {{ invoice.number }}</p>
+        <p>Fecha de expedición: {{ invoice.issue_date|date:"d/m/Y" }}</p>
+        <hr class="ticket-rule">
+
+        <h2>Concepto</h2>
+        <p>{{ invoice.description }}</p>
+        {% if service.discount_amount %}
+            <p class="ticket-row"><span>Precio del servicio</span><span>{{ service.price|floatformat:2 }} €</span></p>
+            <p class="ticket-row"><span>Descuento</span><span>-{{ service.discount_amount|floatformat:2 }} €</span></p>
+        {% endif %}
+        {% for line in invoice.lines.all %}
+            <p class="ticket-row">
+                <span>Base imponible (IVA {{ line.tax_rate|floatformat:2 }}%)</span>
+                <span>{{ line.base|floatformat:2 }} €</span>
+            </p>
+            <p class="ticket-row">
+                <span>Cuota de IVA</span>
+                <span>{{ line.tax_amount|floatformat:2 }} €</span>
+            </p>
+        {% endfor %}
+        <hr class="ticket-rule">
+        <p class="ticket-row ticket-total">
+            <span>TOTAL</span><span>{{ invoice.total|floatformat:2 }} €</span>
+        </p>
+        <p>Método de pago: {{ service.get_payment_method_display|default:"No indicado" }}</p>
+
+        <hr class="ticket-rule">
+        <p>Estado VeriFactu:
+            {% if invoice.verifactu %}{{ invoice.verifactu.get_estado_display }}{% else %}Pendiente de envío{% endif %}
+        </p>
+        {% if invoice.verifactu.registro_id %}
+            <p>Registro: {{ invoice.verifactu.registro_id }}</p>
+        {% endif %}
+        {% if invoice.verifactu.qr_image_src %}
+            <a href="{{ invoice.verifactu.url_qr|default:invoice.verifactu.qr_image_src }}">
+                <img class="ticket-qr" src="{{ invoice.verifactu.qr_image_src }}"
+                    alt="Código QR de VeriFactu">
+            </a>
+        {% elif invoice.verifactu.url_qr %}
+            <p><a href="{{ invoice.verifactu.url_qr }}">Consultar factura en VeriFactu</a></p>
+        {% endif %}
+    </main>
+    <div class="ticket-actions">
+        <button type="button" onclick="window.print()">Imprimir ticket</button>
+        <a href="{% url 'service_history_detail' service.public_id %}">
+            Cerrar y volver al histórico
+        </a>
+    </div>
+    {% if auto_print %}
+        <script>
+            window.addEventListener("load", () => window.print(), { once: true });
+        </script>
+    {% endif %}
+</body>
+</html>

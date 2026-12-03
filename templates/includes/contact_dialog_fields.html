@@ -14,6 +14,11 @@
         {{ contact_form.nif }}
         {{ contact_form.nif.errors }}
     </div>
+    <div class="contact-dialog__field">
+        {{ contact_form.email.label_tag }}
+        {{ contact_form.email }}
+        {{ contact_form.email.errors }}
+    </div>
     <div class="contact-dialog__check-field">
         {{ contact_form.descartable }}
         {{ contact_form.descartable.label_tag }}

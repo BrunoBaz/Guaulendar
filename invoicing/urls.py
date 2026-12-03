@@ -13,4 +13,9 @@ urlpatterns = [
         views.invoice_service,
         name="invoice_service",
     ),
+    path(
+        "invoicing/services/<uuid:public_id>/ticket/",
+        views.invoice_ticket,
+        name="invoice_ticket",
+    ),
 ]

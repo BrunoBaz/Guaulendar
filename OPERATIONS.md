@@ -97,3 +97,20 @@ La ruta devuelve un resumen JSON de los avisos enviados y rechaza peticiones sin
 el secreto. Solo las citas pendientes o confirmadas pueden generar avisos. En
 iPhone, Guaulendar debe estar añadida a la pantalla de inicio y abierta como app
 web; en todos los dispositivos se requiere permiso para mostrar notificaciones.
+
+### Facturas simplificadas y envío al cliente
+
+Al pulsar **Completar y cobrar** en la agenda, elige si el ticket será físico o
+digital. En ese momento se crea la factura simplificada F2 y se intenta registrar
+automáticamente en VeriFactu. La opción física abre e imprime el ticket de 80 mm;
+la digital envía el PDF al correo del contacto responsable seleccionado.
+
+Si VeriFactu está pendiente o falla, la factura se conserva y el ticket todavía
+se puede imprimir o enviar; el documento muestra el estado y el QR cuando
+VeriFactu los haya devuelto. Desde el detalle del histórico también se puede
+volver a imprimir el ticket o enviarlo manualmente.
+
+Guarda el correo del cliente en **Contactos** y selecciona el destinatario desde
+la factura. Para enviar correo en producción, configura `BREVO_API_KEY` y un
+`DEFAULT_FROM_EMAIL` verificado en Brevo. Después de desplegar cambios de
+esquema, ejecuta las migraciones.

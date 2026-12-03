@@ -66,6 +66,7 @@
                         </span>
                     {% endif %}
                     <a href="tel:{{ contact.phone }}">{{ contact.phone }}</a>
+                    {% if contact.email %}<a href="mailto:{{ contact.email }}">{{ contact.email }}</a>{% endif %}
                     <a class="whatsapp-link" href="https://wa.me/{{ contact.phone|whatsapp_phone }}"
                         target="_blank" rel="noopener noreferrer"
                         aria-label="Abrir WhatsApp con {{ contact.name }}">WhatsApp</a>
@@ -101,6 +102,7 @@
                 <button class="contact-dialog__button contact-dialog__button--secondary"
                     type="button" data-edit-contact="{{ contact.pk }}"
                     data-name="{{ contact.name }}" data-phone="{{ contact.phone }}"
+                    data-email="{{ contact.email }}"
                     data-nif="{{ contact.nif }}"
                     data-active="{{ contact.is_active|yesno:'true,false' }}"
                     data-descartable="{{ contact.descartable|yesno:'true,false' }}">

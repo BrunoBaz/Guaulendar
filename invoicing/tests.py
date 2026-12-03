@@ -323,9 +323,14 @@ class InvoiceViewTests(TestCase):
     def setUp(self):
         self.emisor = create_emisor()
         self.service = create_service(emisor=self.emisor)
-        Contacts.objects.create(emisor=self.emisor, name="Ana Ruiz", phone="555-0101", nif="39707287H").dogs.add(
-            self.service.dog
+        self.contact = Contacts.objects.create(
+            emisor=self.emisor,
+            name="Ana Ruiz",
+            phone="555-0101",
+            nif="39707287H",
+            email="ana@example.test",
         )
+        self.contact.dogs.add(self.service.dog)
         self.client.force_login(create_member(self.emisor))
         self.url = reverse("invoice_service", args=[self.service.public_id])
 
@@ -354,6 +359,102 @@ class InvoiceViewTests(TestCase):
             response = self.client.post(self.url, {"invoice_action": "refresh"}, follow=True)
 
         self.assertContains(response, "Estado en la AEAT: Correcto")
+
+    def test_ticket_contains_issuer_tax_payment_and_verifactu_details(self):
+        self.emisor.trade_name = "Guau"
+        self.emisor.fiscal_address = "Calle Mayor 1, Madrid"
+        self.emisor.save(update_fields=["trade_name", "fiscal_address"])
+        self.service.payment_method = "CARD"
+        self.service.save(update_fields=["payment_method"])
+        invoice = invoice_services.invoice_for_service(self.service, self.emisor)
+
+        response = self.client.get(
+            reverse("invoice_ticket", args=[self.service.public_id])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Guau")
+        self.assertContains(response, "Peluquería Guau")
+        self.assertContains(response, "B12345678")
+        self.assertContains(response, invoice.number)
+        self.assertContains(response, "Método de pago")
+        self.assertContains(response, self.service.get_payment_method_display())
+        self.assertContains(response, "Pendiente de envío")
+        self.assertContains(
+            response,
+            f'href="{reverse("service_history_detail", args=[self.service.public_id])}"',
+        )
+        self.assertNotContains(response, "window.close()")
+
+    def test_history_detail_offers_ticket_printing_and_email_delivery(self):
+        invoice_services.invoice_for_service(self.service, self.emisor)
+
+        response = self.client.get(
+            reverse("service_history_detail", args=[self.service.public_id])
+        )
+
+        self.assertContains(
+            response,
+            f'href="{reverse("invoice_ticket", args=[self.service.public_id])}"',
+        )
+        self.assertContains(response, self.contact.email)
+        self.assertContains(response, 'name="invoice_action" value="email"')
+
+    @override_settings(
+        MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}}
+    )
+    def test_email_sends_ticket_pdf_when_verifactu_rejects_invoice(self):
+        invoice = invoice_services.invoice_for_service(self.service, self.emisor)
+        record = VerifactuRecord.objects.create(
+            invoice=invoice,
+            estado="INCORRECTO",
+            descripcion_error="Registro rechazado",
+            qr_image=(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4"
+                "nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII="
+            ),
+        )
+
+        response = self.client.post(
+            self.url,
+            {
+                "invoice_action": "email",
+                "recipient_contact_id": self.contact.pk,
+            },
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"Factura enviada a {self.contact.email}.")
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertEqual(sent.to, [self.contact.email])
+        filename, contents, content_type = sent.attachments[0]
+        self.assertEqual(filename, f"factura-{invoice.number.replace('/', '-')}.pdf")
+        self.assertEqual(content_type, "application/pdf")
+        self.assertTrue(contents.startswith(b"%PDF"))
+        record.refresh_from_db()
+        self.assertEqual(record.estado, "INCORRECTO")
+
+    def test_invoice_email_rejects_a_contact_from_another_business(self):
+        other_emisor = create_emisor(name="Otra peluquería", nif="B87654321")
+        other_contact = Contacts.objects.create(
+            emisor=other_emisor,
+            name="Luis",
+            phone="555-0102",
+            email="luis@example.test",
+        )
+        invoice_services.invoice_for_service(self.service, self.emisor)
+
+        response = self.client.post(
+            self.url,
+            {
+                "invoice_action": "email",
+                "recipient_contact_id": other_contact.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 404)
 
     def test_get_is_not_allowed(self):
         self.assertEqual(self.client.get(self.url).status_code, 405)

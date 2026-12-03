@@ -52,6 +52,7 @@ def contacts(request):
             contact = edit_contact or Contacts(emisor=emisor)
             contact.name = form.cleaned_data["name"]
             contact.phone = form.cleaned_data["phone"]
+            contact.email = form.cleaned_data["email"]
             contact.nif = form.cleaned_data["nif"]
             if not edit_contact:
                 contact.is_active = True

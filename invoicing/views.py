@@ -10,10 +10,11 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
+from clients.models import Contacts
 from historial.models import ServiceHistory
 
 from .forms import EmployeeInvitationForm
-from .models import EmployeeInvitation, EmisorMember, emisor_for_user
+from .models import EmployeeInvitation, EmisorMember, Invoice, emisor_for_user
 from .services.employee_invitations import (
     InvitationEmailDeliveryError,
     issue_employee_invitation,
@@ -21,6 +22,8 @@ from .services.employee_invitations import (
 )
 from .services.invoices import (
     InvoicingError,
+    InvoiceEmailError,
+    email_invoice,
     invoice_for_service,
     refresh_invoice,
     send_invoice,
@@ -40,6 +43,24 @@ def invoice_service(request, public_id):
         emisor=emisor,
     )
     detail = redirect("service_history_detail", public_id=service.public_id)
+
+    if request.POST.get("invoice_action") == "email":
+        invoice = get_object_or_404(Invoice, service_history=service, emisor=emisor)
+        contact = get_object_or_404(
+            Contacts.objects.filter(
+                emisor=emisor,
+                dogs=service.dog,
+                email__gt="",
+            ),
+            pk=request.POST.get("recipient_contact_id"),
+        )
+        try:
+            email_invoice(invoice, contact)
+        except (InvoiceEmailError, httpx.HTTPError, SMTPException, OSError) as error:
+            messages.error(request, f"No se pudo enviar la factura por correo: {error}")
+        else:
+            messages.success(request, f"Factura enviada a {contact.email}.")
+        return detail
 
     if request.POST.get("invoice_action") == "refresh":
         invoice = getattr(service, "invoice", None)
@@ -62,6 +83,31 @@ def invoice_service(request, public_id):
     else:
         messages.success(request, f"Factura {invoice.number} enviada a la AEAT.")
     return detail
+
+
+@login_required
+def invoice_ticket(request, public_id):
+    emisor = emisor_for_user(request.user)
+    if emisor is None:
+        raise Http404("La cuenta no tiene ningún negocio asignado.")
+    invoice = get_object_or_404(
+        Invoice.objects.select_related(
+            "emisor",
+            "service_history__dog",
+            "verifactu",
+        ).prefetch_related("lines"),
+        emisor=emisor,
+        service_history__public_id=public_id,
+    )
+    return render(
+        request,
+        "invoicing/invoice_ticket.html",
+        {
+            "invoice": invoice,
+            "service": invoice.service_history,
+            "auto_print": request.GET.get("print") == "1",
+        },
+    )
 
 
 @login_required

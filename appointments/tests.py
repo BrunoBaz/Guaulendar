@@ -1,6 +1,7 @@
 import json
 from decimal import Decimal
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -11,7 +12,8 @@ from django.utils import timezone
 from clients.models import Contacts
 from dogs.models import Dog
 from historial.models import ServiceHistory
-from invoicing.models import Emisor, EmisorMember
+from invoicing.models import Emisor, EmisorMember, Invoice
+from invoicing.services.invoices import InvoicingError
 from .models import Appointment, AppointmentAuditEvent
 
 
@@ -267,7 +269,11 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertEqual(event.action, "UPDATED")
 		self.assertEqual(event.changes["status"]["after"], "CONFIRMED")
 
-	def test_completing_appointment_stores_sequential_discounts_and_final_price(self):
+	@patch("appointments.views.send_invoice")
+	def test_completing_appointment_stores_sequential_discounts_and_final_price(
+		self,
+		send_invoice,
+	):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
 		owner = Contacts.objects.create(name="Ana Ruiz", phone="555-0101", emisor=self.emisor)
 		owner.dogs.add(dog)
@@ -299,6 +305,7 @@ class AppointmentServiceHistoryTests(TestCase):
 				"notes": "",
 				"status": "COMPLETED",
 				"payment_method": "CARD",
+				"ticket_delivery": "PHYSICAL",
 				"performed_by": employee_membership.pk,
 				"discounts_json": json.dumps([
 					{"type": "PERCENTAGE", "value": "10", "description": "Descuento de fidelidad"},
@@ -307,9 +314,20 @@ class AppointmentServiceHistoryTests(TestCase):
 			},
 		)
 
-		self.assertRedirects(response, reverse("appointments"))
-		self.assertFalse(Appointment.objects.filter(pk=appointment.pk).exists())
+		self.assertEqual(
+			response.status_code,
+			302,
+		)
 		history = ServiceHistory.objects.get(dog=dog)
+		self.assertEqual(
+			response.url,
+			f"{reverse('invoice_ticket', args=[history.public_id])}?print=1",
+		)
+		send_invoice.assert_called_once_with(Invoice.objects.get(service_history=history))
+		ticket_response = self.client.get(response.url)
+		self.assertContains(ticket_response, "window.print()")
+		self.assertFalse(Appointment.objects.filter(pk=appointment.pk).exists())
+		self.assertEqual(Invoice.objects.get(service_history=history).total, Decimal("103.90"))
 		self.assertEqual(history.dog_snapshot["name"], "Luna")
 		self.assertEqual(history.performed_by, employee_membership)
 		self.assertEqual(history.performed_by_name, "empleado@example.com")
@@ -366,6 +384,126 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertContains(detail_response, "Ana Ruiz")
 		self.assertContains(detail_response, "Tarjeta")
 		self.assertNotContains(detail_response, "Ana nueva")
+
+	def test_digital_ticket_is_sent_even_when_verifactu_registration_fails(self):
+		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		owner = Contacts.objects.create(
+			name="Ana Ruiz",
+			phone="555-0101",
+			email="ana@example.com",
+			emisor=self.emisor,
+		)
+		owner.dogs.add(dog)
+		appointment = Appointment.objects.create(
+			dog=dog,
+			date=timezone.now(),
+			price=Decimal("45.00"),
+		)
+
+		with (
+			patch(
+				"appointments.views.send_invoice",
+				side_effect=InvoicingError("VeriFactu no disponible"),
+			) as send_invoice,
+			patch("appointments.views.email_invoice") as email_invoice,
+		):
+			response = self.client.post(
+				reverse("appointments"),
+				{
+					"appointment_id": appointment.pk,
+					"original_status": "PENDING",
+					"dog": dog.pk,
+					"service_type": "BAÑO",
+					"date": timezone.localtime(appointment.date).strftime("%Y-%m-%dT%H:%M"),
+					"price": "45.00",
+					"notes": "",
+					"status": "COMPLETED",
+					"payment_method": "CASH",
+					"ticket_delivery": "DIGITAL",
+					"recipient_contact_id": owner.pk,
+					"discounts_json": "[]",
+				},
+			)
+
+		history = ServiceHistory.objects.get(dog=dog)
+		invoice = Invoice.objects.get(service_history=history)
+		self.assertEqual(response.status_code, 302)
+		self.assertEqual(
+			response.url,
+			reverse("service_history_detail", args=[history.public_id]),
+		)
+		send_invoice.assert_called_once_with(invoice)
+		email_invoice.assert_called_once_with(invoice, owner)
+		self.assertContains(
+			self.client.get(reverse("service_history_detail", args=[history.public_id])),
+			"VeriFactu no disponible",
+		)
+
+	def test_digital_ticket_rejects_contact_without_email_before_completing(self):
+		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		owner = Contacts.objects.create(
+			name="Ana Ruiz",
+			phone="555-0101",
+			emisor=self.emisor,
+		)
+		owner.dogs.add(dog)
+		appointment = Appointment.objects.create(
+			dog=dog,
+			date=timezone.now(),
+			price=Decimal("45.00"),
+		)
+
+		response = self.client.post(
+			reverse("appointments"),
+			{
+				"appointment_id": appointment.pk,
+				"original_status": "PENDING",
+				"dog": dog.pk,
+				"service_type": "BAÑO",
+				"date": timezone.localtime(appointment.date).strftime("%Y-%m-%dT%H:%M"),
+				"price": "45.00",
+				"notes": "",
+				"status": "COMPLETED",
+				"payment_method": "CASH",
+				"ticket_delivery": "DIGITAL",
+				"recipient_contact_id": owner.pk,
+				"discounts_json": "[]",
+			},
+		)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertContains(response, "Selecciona un contacto responsable con correo electrónico.")
+		self.assertTrue(Appointment.objects.filter(pk=appointment.pk, status="PENDING").exists())
+		self.assertEqual(ServiceHistory.objects.count(), 0)
+
+	def test_completing_appointment_requires_ticket_delivery_choice(self):
+		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
+		appointment = Appointment.objects.create(
+			dog=dog,
+			date=timezone.now(),
+			price=Decimal("45.00"),
+		)
+
+		response = self.client.post(
+			reverse("appointments"),
+			{
+				"appointment_id": appointment.pk,
+				"original_status": "PENDING",
+				"dog": dog.pk,
+				"service_type": "BAÑO",
+				"date": timezone.localtime(appointment.date).strftime("%Y-%m-%dT%H:%M"),
+				"price": "45.00",
+				"notes": "",
+				"status": "COMPLETED",
+				"payment_method": "CASH",
+				"discounts_json": "[]",
+			},
+		)
+
+		self.assertEqual(response.status_code, 200)
+		self.assertContains(response, "Selecciona si el ticket será físico o digital.")
+		self.assertTrue(Appointment.objects.filter(pk=appointment.pk, status="PENDING").exists())
+		self.assertEqual(ServiceHistory.objects.count(), 0)
 
 	def test_completed_appointment_rejects_discounts_over_remaining_total(self):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
@@ -451,8 +589,14 @@ class AppointmentServiceHistoryTests(TestCase):
 
 	def test_appointment_page_renders_creation_dialog_and_active_dog_choices(self):
 		dog = Dog.objects.create(name="Luna", emisor=self.emisor)
-		owner = Contacts.objects.create(name="Ana Ruiz", phone="555-0101", emisor=self.emisor)
+		owner = Contacts.objects.create(
+			name="Ana Ruiz",
+			phone="555-0101",
+			email="ana@example.com",
+			emisor=self.emisor,
+		)
 		owner.dogs.add(dog)
+		Appointment.objects.create(dog=dog, date=timezone.now())
 
 		response = self.client.get(reverse("appointments"))
 
@@ -472,6 +616,10 @@ class AppointmentServiceHistoryTests(TestCase):
 		self.assertEqual(
 			response.context["appointment_form"].fields["service_type"].choices,
 			Appointment.SERVICES_CHOICES,
+		)
+		self.assertEqual(
+			response.context["calendar_events"][0]["extendedProps"]["ticketRecipients"],
+			[{"id": owner.pk, "name": owner.name, "email": owner.email}],
 		)
 
 	def test_appointment_page_opens_creation_dialog_with_selected_dog(self):

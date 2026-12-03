@@ -5,6 +5,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.dateparse import parse_date
 
+from clients.models import Contacts
 from invoicing.models import emisor_for_user
 
 from .models import ServiceHistory
@@ -74,5 +75,12 @@ def service_history_detail(request, public_id):
 	return render(
 		request,
 		"historial/service_history_detail.html",
-		{"service": service},
+		{
+			"service": service,
+			"invoice_email_contacts": Contacts.objects.filter(
+				emisor=emisor,
+				dogs=service.dog,
+				email__gt="",
+			).order_by("name", "pk"),
+		},
 	)

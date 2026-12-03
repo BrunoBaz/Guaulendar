@@ -163,6 +163,30 @@
                 <img class="invoice-qr" src="{{ service.invoice.verifactu.qr_image_src }}"
                     alt="Código QR de la factura {{ service.invoice.number }}">
             {% endif %}
+            <div class="history-notes-form">
+                <a class="contact-dialog__button contact-dialog__button--secondary"
+                    href="{% url 'invoice_ticket' service.public_id %}" target="_blank"
+                    rel="noopener noreferrer">Imprimir ticket</a>
+                {% if invoice_email_contacts %}
+                    <form method="post" action="{% url 'invoice_service' service.public_id %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="invoice_action" value="email">
+                        <label for="invoice-recipient-contact">Enviar PDF por correo a</label>
+                        <select id="invoice-recipient-contact" name="recipient_contact_id" required>
+                            {% for contact in invoice_email_contacts %}
+                                <option value="{{ contact.pk }}">{{ contact.name }} · {{ contact.email }}</option>
+                            {% endfor %}
+                        </select>
+                        <button class="contact-dialog__button contact-dialog__button--primary"
+                            type="submit">Enviar factura</button>
+                    </form>
+                {% else %}
+                    <p class="history-invoice__intro">
+                        Añade un correo a un contacto responsable desde
+                        <a href="{% url 'contacts' %}">Contactos</a> para enviarle la factura.
+                    </p>
+                {% endif %}
+            </div>
             {% if service.invoice.verifactu.sent_at %}
                 <form class="history-notes-form" method="post" action="{% url 'invoice_service' service.public_id %}">
                     {% csrf_token %}

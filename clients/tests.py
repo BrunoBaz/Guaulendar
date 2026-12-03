@@ -63,6 +63,7 @@ class ContactsPageTests(TestCase):
         self.assertContains(response, '<dialog class="contact-dialog" id="contact-dialog"')
         self.assertContains(response, 'name="name" id="contact-name"')
         self.assertContains(response, 'name="phone" id="contact-phone"')
+        self.assertContains(response, 'name="email" id="contact-email"')
         self.assertContains(response, "Nombre completo")
         self.assertContains(response, "Teléfono")
         self.assertContains(response, 'id="save-contact-dialog"')
@@ -74,6 +75,7 @@ class ContactsPageTests(TestCase):
             {
                 "name": "Ana Ruiz",
                 "phone": "555-0101",
+                "email": "ana@example.test",
                 "is_active": "on",
             },
         )
@@ -81,8 +83,32 @@ class ContactsPageTests(TestCase):
         self.assertRedirects(response, reverse("contacts"))
         contact = Contacts.objects.get(name="Ana Ruiz")
         self.assertEqual(contact.phone, "555-0101")
+        self.assertEqual(contact.email, "ana@example.test")
         self.assertTrue(contact.is_active)
         self.assertFalse(contact.descartable)
+
+    def test_contact_email_can_be_updated(self):
+        contact = Contacts.objects.create(
+            name="Ana Ruiz",
+            phone="555-0101",
+            email="old@example.test",
+            emisor=self.emisor,
+        )
+
+        response = self.client.post(
+            reverse("contacts"),
+            {
+                "contact_id": contact.pk,
+                "contact_action": "edit",
+                "name": contact.name,
+                "phone": contact.phone,
+                "email": "ana@example.test",
+            },
+        )
+
+        self.assertRedirects(response, reverse("contacts"))
+        contact.refresh_from_db()
+        self.assertEqual(contact.email, "ana@example.test")
 
     def test_invalid_contact_post_renders_errors_and_reopens_dialog(self):
         response = self.client.post(

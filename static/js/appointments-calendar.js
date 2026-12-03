@@ -38,6 +38,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const performerInput = createDialog?.querySelector('[name="performed_by"]');
     const paymentMethodInput = createDialog?.querySelector('input[name="payment_method"]');
     const paymentMethodChoice = document.getElementById("appointment-payment-method-choice");
+    const ticketDeliveryInput = createDialog?.querySelector('input[name="ticket_delivery"]');
+    const ticketRecipientInput = createDialog?.querySelector('input[name="recipient_contact_id"]');
+    const ticketDeliveryChoice = document.getElementById("ticket-delivery-choice");
+    const ticketRecipientField = document.getElementById("ticket-recipient-field");
+    const ticketRecipientChoice = document.getElementById("ticket-recipient-choice");
+    const ticketRecipientEmpty = document.getElementById("ticket-recipient-empty");
+    const completionConfirmButton = document.getElementById("confirm-appointment-completion");
     const priceInput = createDialog?.querySelector('input[name="price"]');
     const discountsInput = createDialog?.querySelector('input[name="discounts_json"]');
     const appointmentIdInput = createDialog?.querySelector('input[name="appointment_id"]');
@@ -54,6 +61,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let lastNonCompletedStatus = originalStatusInput?.value || statusInput?.value || "PENDING";
     let previousStatus = lastNonCompletedStatus;
     let completionConfirmed = false;
+    let pricingInvalid = false;
+    let resumeAppointmentDialogAfterCompletion = false;
 
     function setupDogSearch() {
         const dogSelect = createDialog?.querySelector(".appointment-dog-select");
@@ -340,6 +349,7 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
 
+        selectedEvent = event;
         const props = event.extendedProps;
         appointmentForm.reset();
         appointmentIdInput.value = event.id;
@@ -508,16 +518,66 @@ document.addEventListener("DOMContentLoaded", () => {
         const error = document.getElementById("completion-pricing-error");
         error.textContent = errorMessage;
         error.hidden = !errorMessage;
-        document.getElementById("confirm-appointment-completion").disabled = Boolean(errorMessage);
+        pricingInvalid = Boolean(errorMessage);
+        updateCompletionConfirmState();
+    }
+
+    function updateCompletionConfirmState() {
+        const needsRecipient = ticketDeliveryChoice.value === "DIGITAL";
+        const recipientMissing = needsRecipient && !ticketRecipientChoice.value;
+        completionConfirmButton.disabled = (
+            pricingInvalid
+            || !ticketDeliveryChoice.value
+            || recipientMissing
+        );
+    }
+
+    function populateTicketRecipients(recipients) {
+        ticketRecipientChoice.replaceChildren();
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "Selecciona un contacto";
+        ticketRecipientChoice.append(placeholder);
+
+        recipients.forEach((recipient) => {
+            const option = document.createElement("option");
+            option.value = String(recipient.id);
+            option.textContent = `${recipient.name} · ${recipient.email}`;
+            ticketRecipientChoice.append(option);
+        });
+    }
+
+    function updateTicketDeliveryState() {
+        const needsRecipient = ticketDeliveryChoice.value === "DIGITAL";
+        ticketRecipientField.hidden = !needsRecipient;
+        ticketRecipientChoice.required = needsRecipient;
+        ticketRecipientChoice.disabled = !needsRecipient;
+        ticketRecipientEmpty.hidden = (
+            !needsRecipient
+            || ticketRecipientChoice.options.length > 1
+        );
+        ticketDeliveryInput.value = ticketDeliveryChoice.value;
+        ticketRecipientInput.value = ticketRecipientChoice.value;
+        updateCompletionConfirmState();
     }
 
     function openCompletionDialog() {
-        if (!(completionDialog instanceof HTMLDialogElement)) {
+        if (!(completionDialog instanceof HTMLDialogElement) || completionDialog.open) {
             return;
         }
 
+        resumeAppointmentDialogAfterCompletion = createDialog.open;
+        if (resumeAppointmentDialogAfterCompletion) {
+            createDialog.close();
+        }
         discountRows.replaceChildren();
         paymentMethodChoice.value = paymentMethodInput.value || "";
+        populateTicketRecipients(
+            selectedEvent?.extendedProps.ticketRecipients || [],
+        );
+        ticketDeliveryChoice.value = ticketDeliveryInput.value || "";
+        ticketRecipientChoice.value = ticketRecipientInput.value || "";
+        updateTicketDeliveryState();
         try {
             const discounts = JSON.parse(discountsInput.value || "[]");
             discounts.forEach(createDiscountRow);
@@ -526,6 +586,18 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         updatePricePreview();
         completionDialog.showModal();
+    }
+
+    function cancelCompletion() {
+        statusInput.value = previousStatus;
+        lastNonCompletedStatus = previousStatus;
+        originalStatusInput.value = previousStatus;
+        paymentMethodInput.value = paymentMethodChoice.value;
+        discountsInput.value = JSON.stringify(currentDiscounts());
+        ticketDeliveryInput.value = ticketDeliveryChoice.value;
+        ticketRecipientInput.value = ticketRecipientChoice.value;
+        completionConfirmed = false;
+        completionDialog.close();
     }
 
     function setText(selector, value) {
@@ -683,6 +755,9 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     calendar.render();
+    if (createDialog?.dataset.appointmentId) {
+        selectedEvent = calendar.getEventById(createDialog.dataset.appointmentId);
+    }
     mobileCalendarQuery.addEventListener("change", (argument) => {
         calendar.setOption("headerToolbar", {
             left: "prev,next today",
@@ -769,7 +844,7 @@ document.addEventListener("DOMContentLoaded", () => {
         updatePricePreview();
     });
     document.getElementById("confirm-appointment-completion")?.addEventListener("click", () => {
-        if (document.getElementById("confirm-appointment-completion").disabled) {
+        if (completionConfirmButton.disabled) {
             return;
         }
         if (!paymentMethodChoice.value) {
@@ -777,21 +852,35 @@ document.addEventListener("DOMContentLoaded", () => {
             return;
         }
         paymentMethodInput.value = paymentMethodChoice.value;
+        ticketDeliveryInput.value = ticketDeliveryChoice.value;
+        ticketRecipientInput.value = ticketRecipientChoice.value;
         discountsInput.value = JSON.stringify(currentDiscounts());
         completionConfirmed = true;
         completionDialog.close();
+        if (resumeAppointmentDialogAfterCompletion) {
+            resumeAppointmentDialogAfterCompletion = false;
+            createDialog.showModal();
+        }
         window.requestAnimationFrame(() => appointmentForm.requestSubmit());
     });
     document.getElementById("cancel-appointment-completion")?.addEventListener("click", () => {
-        statusInput.value = previousStatus;
-        lastNonCompletedStatus = previousStatus;
-        originalStatusInput.value = previousStatus;
-        completionConfirmed = false;
-        completionDialog.close();
+        cancelCompletion();
+    });
+    completionDialog?.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        cancelCompletion();
+    });
+    completionDialog?.addEventListener("close", () => {
+        if (resumeAppointmentDialogAfterCompletion && !completionConfirmed) {
+            createDialog.showModal();
+            resumeAppointmentDialogAfterCompletion = false;
+        }
     });
     paymentMethodChoice?.addEventListener("change", () => {
         paymentMethodInput.value = paymentMethodChoice.value;
     });
+    ticketDeliveryChoice?.addEventListener("change", updateTicketDeliveryState);
+    ticketRecipientChoice?.addEventListener("change", updateTicketDeliveryState);
     priceInput?.addEventListener("input", updatePricePreview);
     dateInput?.addEventListener("input", updateCreateDateLabel);
 

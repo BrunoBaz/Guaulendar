@@ -10,6 +10,7 @@
             <h1 id="contact-detail-title">{{ contact.name }}</h1>
             <div class="contact-detail-meta">
                 <a href="tel:{{ contact.phone }}">{{ contact.phone }}</a>
+                {% if contact.email %}<a href="mailto:{{ contact.email }}">{{ contact.email }}</a>{% endif %}
                 <a class="whatsapp-link" href="https://wa.me/{{ contact.phone|whatsapp_phone }}"
                     target="_blank" rel="noopener noreferrer"
                     aria-label="Abrir WhatsApp con {{ contact.name }}">WhatsApp</a>

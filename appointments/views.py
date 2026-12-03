@@ -1,8 +1,11 @@
 import json
 import secrets
 from datetime import timedelta
+from smtplib import SMTPException
 from urllib.parse import urlsplit
 
+import httpx
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
 from django.db import transaction
@@ -18,8 +21,16 @@ from clients.models import Contacts
 from dogs.forms import createNewDogForm
 from dogs.models import Breed, Dog
 from invoicing.models import emisor_for_user
+from invoicing.services.invoices import (
+	InvoicingError,
+	InvoiceEmailError,
+	email_invoice,
+	invoice_for_service,
+	send_invoice,
+)
+from historial.models import ServiceHistory
 from .forms import AppointmentForm
-from .models import Appointment, PushSubscription
+from .models import Appointment, AppointmentAuditEvent, PushSubscription
 from .reminders import dispatch_due_appointment_reminders, push_is_configured
 
 CALENDAR_APPOINTMENT_DURATION = timedelta(minutes=90)
@@ -111,10 +122,41 @@ def appointments(request):
 		appointment = form.save(commit=False)
 		if instance is None:
 			appointment.status = "PENDING"
-		appointment.save(
-			actor=request.user if request.user.is_authenticated else None,
-		)
-		return redirect("appointments")
+		ticket_delivery = ""
+		recipient_contact = None
+		if appointment.status == "COMPLETED":
+			ticket_delivery = request.POST.get("ticket_delivery", "")
+			if ticket_delivery not in {"PHYSICAL", "DIGITAL"}:
+				form.add_error(None, "Selecciona si el ticket será físico o digital.")
+			elif ticket_delivery == "DIGITAL":
+				recipient_contact_id = request.POST.get("recipient_contact_id", "")
+				if recipient_contact_id.isdigit():
+					recipient_contact = Contacts.objects.filter(
+						emisor=emisor,
+						dogs=appointment.dog,
+						email__gt="",
+						pk=int(recipient_contact_id),
+					).first()
+				if recipient_contact is None:
+					form.add_error(
+						None,
+						"Selecciona un contacto responsable con correo electrónico.",
+					)
+
+		if not form.errors:
+			completed_appointment_id = appointment.pk
+			appointment.save(
+				actor=request.user if request.user.is_authenticated else None,
+			)
+			if appointment.status == "COMPLETED":
+				return _deliver_completed_appointment_ticket(
+					request,
+					completed_appointment_id,
+					emisor,
+					ticket_delivery,
+					recipient_contact,
+				)
+			return redirect("appointments")
 
 	appointments = (
 		Appointment.objects.filter(dog__is_active=True, emisor=emisor)
@@ -142,6 +184,11 @@ def appointments(request):
 			}
 			for owner in appointment.dog.owners.all()
 		]
+		ticket_recipients = [
+			{"id": owner.pk, "name": owner.name, "email": owner.email}
+			for owner in appointment.dog.owners.all()
+			if owner.email
+		]
 		performer_name = appointment.performer_display_name()
 		owner_names = [owner["name"] for owner in owners]
 		service = service_labels.get(appointment.service_type, appointment.service_type)
@@ -164,6 +211,7 @@ def appointments(request):
 					if owner_names else f"{appointment.dog.name} · Sin responsable"
 				),
 				"owners": owners,
+				"ticketRecipients": ticket_recipients,
 				"status": appointment.status,
 				"statusLabel": status_labels.get(appointment.status, appointment.status),
 				"paymentMethod": appointment.payment_method,
@@ -194,7 +242,71 @@ def appointments(request):
 		"calendar_timezone": timezone.get_current_timezone_name(),
 		"open_create_dialog": selected_dog is not None,
 		"open_dog_dialog": dog_registration and dog_form.errors,
+		"ticket_delivery": request.POST.get("ticket_delivery", ""),
+		"ticket_recipient_contact_id": request.POST.get(
+			"recipient_contact_id",
+			"",
+		),
 	})
+
+
+def _deliver_completed_appointment_ticket(
+	request,
+	appointment_id,
+	emisor,
+	ticket_delivery,
+	recipient_contact,
+):
+	event = AppointmentAuditEvent.objects.filter(
+		appointment_id=appointment_id,
+		action="COMPLETED",
+	).first()
+	history_id = (
+		event.changes.get("history_id", {}).get("after")
+		if event
+		else None
+	)
+	if history_id is None:
+		raise RuntimeError("No se encontró el histórico del servicio cobrado.")
+	service = get_object_or_404(ServiceHistory, pk=history_id, emisor=emisor)
+
+	try:
+		invoice = invoice_for_service(service, emisor)
+	except InvoicingError as error:
+		messages.error(
+			request,
+			f"El servicio se cobró, pero no se pudo generar la factura: {error}",
+		)
+		return redirect("service_history_detail", public_id=service.public_id)
+
+	try:
+		send_invoice(invoice)
+	except InvoicingError as error:
+		messages.error(
+			request,
+			f"No se pudo registrar la factura en VeriFactu: {error}",
+		)
+
+	if ticket_delivery == "PHYSICAL":
+		return redirect(
+			f"{reverse('invoice_ticket', args=[service.public_id])}?print=1"
+		)
+
+	if recipient_contact is None:
+		raise RuntimeError("Falta el contacto de destino del ticket digital.")
+	try:
+		email_invoice(invoice, recipient_contact)
+	except (InvoiceEmailError, httpx.HTTPError, SMTPException, OSError) as error:
+		messages.error(
+			request,
+			f"El cobro se guardó, pero no se pudo enviar el ticket: {error}",
+		)
+	else:
+		messages.success(
+			request,
+			f"Ticket digital enviado a {recipient_contact.email}.",
+		)
+	return redirect("service_history_detail", public_id=service.public_id)
 
 
 @login_required

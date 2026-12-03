@@ -1,6 +1,7 @@
 """Alta de facturas en Guaulendar y envío a la AEAT a través de VeriFactu."""
 
 from django.conf import settings
+from django.core.mail import EmailMessage
 from django.db import transaction
 from django.utils import timezone
 
@@ -14,10 +15,15 @@ from ..models import (
     aeat_status_code,
 )
 from .verifactu import VerifactuError
+from .invoice_documents import InvoiceDocumentError, build_ticket_pdf
 
 
 class InvoicingError(RuntimeError):
     """No se pudo completar la facturación."""
+
+
+class InvoiceEmailError(RuntimeError):
+    """El servicio de correo no confirmó el envío de la factura."""
 
 
 def get_client(emisor):
@@ -132,6 +138,35 @@ def refresh_invoice(invoice, client=None):
         raise InvoicingError("La AEAT no tiene ningún envío con ese número de factura.")
     _store_api_item(record, item)
     return record
+
+
+def email_invoice(invoice, contact):
+    """Envía el ticket PDF al contacto elegido, independientemente del estado VeriFactu."""
+    if not contact.email:
+        raise InvoiceEmailError("El contacto seleccionado no tiene correo electrónico.")
+
+    filename = invoice.number.replace("/", "-")
+    message = EmailMessage(
+        subject=f"Factura simplificada {invoice.number}",
+        body=(
+            f"Adjuntamos la factura simplificada {invoice.number} de "
+            f"{invoice.emisor.trade_name or invoice.emisor.name}."
+        ),
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[contact.email],
+    )
+    try:
+        pdf = build_ticket_pdf(invoice)
+    except InvoiceDocumentError as error:
+        raise InvoiceEmailError(str(error)) from error
+
+    message.attach(
+        f"factura-{filename}.pdf",
+        pdf,
+        "application/pdf",
+    )
+    if message.send(fail_silently=False) != 1:
+        raise InvoiceEmailError("El servicio de correo no confirmó el envío.")
 
 
 def _store_api_item(record, item):
