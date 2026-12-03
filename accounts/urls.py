@@ -25,6 +25,11 @@ urlpatterns = [
         name="logout",
     ),
     path(
+        "accounts/settings/",
+        views.account_settings,
+        name="account_settings",
+    ),
+    path(
         "accounts/password/",
         views.PasswordChangeView.as_view(),
         name="password_change",

@@ -63,21 +63,25 @@ class AppointmentServiceHistoryTests(TestCase):
 			"owner@example.com",
 		)
 
-	def test_owner_sees_employees_navigation_link(self):
-		response = self.client.get(reverse("appointments"))
-
-		self.assertContains(response, 'aria-label="Configuración de la cuenta"')
+	def test_owner_can_open_account_settings_and_manage_employees(self):
+		nav_response = self.client.get(reverse("appointments"))
+		self.assertContains(nav_response, 'aria-label="Configuración de la cuenta"')
 		self.assertContains(
-			response,
-			f'href="{reverse("employees")}"',
+			nav_response,
+			f'href="{reverse("account_settings")}"',
 		)
+		self.assertNotContains(nav_response, f'href="{reverse("employees")}"')
+
+		response = self.client.get(reverse("account_settings"))
 		self.assertContains(
 			response,
 			f'href="{reverse("password_change")}"',
 		)
+		self.assertContains(response, f'href="{reverse("employees")}"')
+		self.assertContains(response, f'href="{reverse("notification_settings")}"')
 		self.assertNotContains(response, "owner@example.com")
 
-	def test_employee_does_not_see_employees_navigation_link(self):
+	def test_employee_account_settings_do_not_include_employee_management(self):
 		employee = get_user_model().objects.create_user(
 			username="empleado",
 			password="clave",
@@ -89,7 +93,12 @@ class AppointmentServiceHistoryTests(TestCase):
 		)
 		self.client.force_login(employee)
 
-		response = self.client.get(reverse("appointments"))
+		nav_response = self.client.get(reverse("appointments"))
+		self.assertContains(
+			nav_response,
+			f'href="{reverse("account_settings")}"',
+		)
+		response = self.client.get(reverse("account_settings"))
 
 		self.assertEqual(response.status_code, 200)
 		self.assertNotContains(

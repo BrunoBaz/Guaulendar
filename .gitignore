@@ -8,3 +8,4 @@ staticfiles/
 media/
 .neon
 node_modules/
+.private/

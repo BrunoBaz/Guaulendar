@@ -2,6 +2,7 @@ from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, views as auth_views
+from django.contrib.auth.decorators import login_required
 from django.contrib.auth.forms import SetPasswordForm
 from django.contrib.auth.views import redirect_to_login
 from django.db import transaction
@@ -185,6 +186,11 @@ def _invitation_is_valid(invitation, token_hash):
         and invitation.expires_at > timezone.now()
         and invitation.emisor.is_active
     )
+
+
+@login_required
+def account_settings(request):
+    return render(request, "accounts/account_settings.html")
 
 
 class PasswordChangeView(auth_views.PasswordChangeView):

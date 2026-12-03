@@ -49,35 +49,26 @@
     padding-right: 1rem;
 }
 
-.header__settings {
-    position: relative;
-}
-
-.header__settings-trigger {
+.header a.header__settings-trigger {
     display: grid;
     width: 42px;
     height: 42px;
     place-items: center;
+    padding: 0;
     border: 1px solid #c9d9d3;
     border-radius: 50%;
     background-color: transparent;
     color: #075d54;
-    cursor: pointer;
-    list-style: none;
+    text-decoration: none;
 }
 
-.header__settings-trigger::-webkit-details-marker {
-    display: none;
-}
-
-.header__settings-trigger:hover,
-.header__settings[open] .header__settings-trigger,
-.header__settings-trigger.is-active {
+.header a.header__settings-trigger:hover,
+.header a.header__settings-trigger.is-active {
     background-color: #e1ecea;
     border-color: #087f72;
 }
 
-.header__settings-trigger:focus-visible {
+.header a.header__settings-trigger:focus-visible {
     outline: 2px solid #087f72;
     outline-offset: 2px;
 }
@@ -90,39 +81,6 @@
     stroke-linecap: round;
     stroke-linejoin: round;
     stroke-width: 1.8;
-}
-
-.header__settings-menu {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
-    z-index: 20;
-    min-width: 190px;
-    padding: 6px;
-    border: 1px solid #dce9e5;
-    border-radius: 12px;
-    background-color: #ffffff;
-    box-shadow: 0 14px 28px rgba(6, 78, 71, 0.16);
-}
-
-.header__settings-menu a {
-    display: block;
-    padding: 10px 12px;
-    border-radius: 8px;
-    color: #215a50;
-    text-decoration: none;
-    white-space: nowrap;
-}
-
-.header__settings-menu a:hover,
-.header__settings-menu a.is-active {
-    background-color: #eef7f4;
-    color: #064e47;
-}
-
-.header__settings-menu a:focus-visible {
-    outline: 2px solid #087f72;
-    outline-offset: 2px;
 }
 
 .header__logout {
@@ -151,6 +109,54 @@
 .notification-settings-page {
     max-width: 760px;
     margin: 0 auto;
+}
+
+.account-settings-page {
+    max-width: 900px;
+    margin: 0 auto;
+}
+
+.account-settings-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+    margin-top: 24px;
+}
+
+.account-settings-card {
+    display: grid;
+    align-content: start;
+    gap: 8px;
+    min-height: 150px;
+    padding: 22px;
+    border: 1px solid #dce9e5;
+    border-radius: 16px;
+    background-color: #ffffff;
+    box-shadow: 0 10px 24px rgba(6, 78, 71, 0.07);
+    color: #215a50;
+    text-decoration: none;
+    transition: border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+
+.account-settings-card:hover {
+    transform: translateY(-2px);
+    border-color: #087f72;
+    box-shadow: 0 14px 28px rgba(6, 78, 71, 0.12);
+}
+
+.account-settings-card:focus-visible {
+    outline: 2px solid #087f72;
+    outline-offset: 3px;
+}
+
+.account-settings-card strong {
+    color: #164b42;
+    font-size: 1.05rem;
+}
+
+.account-settings-card span {
+    color: #53736c;
+    line-height: 1.5;
 }
 
 .notification-settings-card {

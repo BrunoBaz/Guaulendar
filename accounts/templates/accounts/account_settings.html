@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="account-settings-page" aria-labelledby="account-settings-title">
+    <header class="contacts-heading">
+        <div>
+            <p class="contacts-eyebrow">GUAULENDAR / CUENTA</p>
+            <h1 id="account-settings-title">Configuración <span>de la cuenta</span></h1>
+            <p class="contacts-intro">Gestiona tus preferencias y opciones de acceso.</p>
+        </div>
+    </header>
+
+    <nav class="account-settings-grid" aria-label="Opciones de configuración">
+        <a class="account-settings-card" href="{% url 'notification_settings' %}">
+            <strong>Notificaciones</strong>
+            <span>Activa recordatorios de citas en este dispositivo.</span>
+        </a>
+        <a class="account-settings-card" href="{% url 'password_change' %}">
+            <strong>Cambiar contraseña</strong>
+            <span>Actualiza la contraseña de acceso a tu cuenta.</span>
+        </a>
+        {% if can_manage_employees %}
+            <a class="account-settings-card" href="{% url 'employees' %}">
+                <strong>Empleados</strong>
+                <span>Invita empleados y gestiona el acceso a tu empresa.</span>
+            </a>
+        {% endif %}
+    </nav>
+</section>
+{% endblock %}

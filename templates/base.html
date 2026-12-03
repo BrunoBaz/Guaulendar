@@ -30,31 +30,15 @@
                 {% endwith %}
                 {% if user.is_authenticated %}
                     <li class="header__session">
-                        <details class="header__settings">
-                            <summary class="header__settings-trigger {% if request.resolver_match.url_name == 'employees' or request.resolver_match.url_name == 'password_change' or request.resolver_match.url_name == 'notification_settings' %}is-active{% endif %}"
-                                aria-label="Configuración de la cuenta" title="Configuración de la cuenta">
-                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                                    <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"></path>
-                                    <path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3H3.7a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"></path>
-                                </svg>
-                            </summary>
-                            <div class="header__settings-menu">
-                                <a href="{% url 'notification_settings' %}"
-                                    class="{% if request.resolver_match.url_name == 'notification_settings' %}is-active{% endif %}">
-                                    Notificaciones
-                                </a>
-                                <a href="{% url 'password_change' %}"
-                                    class="{% if request.resolver_match.url_name == 'password_change' %}is-active{% endif %}">
-                                    Cambiar contraseña
-                                </a>
-                                {% if can_manage_employees %}
-                                    <a href="{% url 'employees' %}"
-                                        class="{% if request.resolver_match.url_name == 'employees' %}is-active{% endif %}">
-                                        Empleados
-                                    </a>
-                                {% endif %}
-                            </div>
-                        </details>
+                        <a href="{% url 'account_settings' %}"
+                            class="header__settings-trigger {% if request.resolver_match.url_name == 'account_settings' or request.resolver_match.url_name == 'employees' or request.resolver_match.url_name == 'password_change' or request.resolver_match.url_name == 'notification_settings' %}is-active{% endif %}"
+                            aria-label="Configuración de la cuenta"
+                            {% if request.resolver_match.url_name == 'account_settings' %}aria-current="page"{% endif %}>
+                            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                                <path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"></path>
+                                <path d="m19.4 15 .1.1a1.8 1.8 0 1 1-2.5 2.5l-.1-.1a1.8 1.8 0 0 0-3 .9v.2a1.8 1.8 0 1 1-3.6 0v-.2a1.8 1.8 0 0 0-3-.9l-.1.1a1.8 1.8 0 1 1-2.5-2.5l.1-.1a1.8 1.8 0 0 0-.9-3H3.7a1.8 1.8 0 1 1 0-3.6h.2a1.8 1.8 0 0 0 .9-3l-.1-.1a1.8 1.8 0 1 1 2.5-2.5l.1.1a1.8 1.8 0 0 0 3-.9v-.2a1.8 1.8 0 1 1 3.6 0v.2a1.8 1.8 0 0 0 3 .9l.1-.1a1.8 1.8 0 1 1 2.5 2.5l-.1.1a1.8 1.8 0 0 0 .9 3h.2a1.8 1.8 0 1 1 0 3.6h-.2a1.8 1.8 0 0 0-.9 3Z"></path>
+                            </svg>
+                        </a>
                         <form method="post" action="{% url 'logout' %}">
                             {% csrf_token %}
                             <button class="header__logout" type="submit">Salir</button>
