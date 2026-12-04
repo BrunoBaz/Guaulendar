@@ -14,6 +14,7 @@ from django.db.models import Prefetch
 from django.template.loader import render_to_string
 from django.utils import timezone
 from django.urls import reverse
+from py_vapid import Vapid, VapidException
 from pywebpush import WebPushException, webpush
 
 from clients.models import Contacts
@@ -45,11 +46,25 @@ class AppointmentEmailReminderError(RuntimeError):
 
 
 def push_is_configured():
-	return bool(
+	if not (
 		settings.WEB_PUSH_VAPID_PUBLIC_KEY
 		and settings.WEB_PUSH_VAPID_PRIVATE_KEY
 		and settings.WEB_PUSH_VAPID_SUBJECT
-	)
+	):
+		return False
+	# Reutiliza la validación que pywebpush aplica antes de enviar: la clave
+	# privada debe poder deserializarse y el `sub` debe ser un `mailto:` válido.
+	# Sin esto, una configuración rota pasaba como válida y fallaba en el envío.
+	try:
+		Vapid.from_string(settings.WEB_PUSH_VAPID_PRIVATE_KEY).sign(
+			{
+				"sub": settings.WEB_PUSH_VAPID_SUBJECT,
+				"aud": "https://push.example.com",
+			}
+		)
+	except (VapidException, ValueError, TypeError):
+		return False
+	return True
 
 
 def dispatch_due_appointment_reminders(now=None):
